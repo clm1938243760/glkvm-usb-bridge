@@ -5,9 +5,15 @@
     {"index": 0, "clickType": 0, "x": 635, "y": 570, "text": "new_input", "wait_ms": 700},
     {"index": 1, "clickType": 1, "x": 682, "y": 363, "text": "patient_id", "wait_ms": 500},
     {"index": 2, "clickType": 1, "x": 682, "y": 391, "text": "patient_name", "wait_ms": 700},
-    {"index": 3, "clickType": 7, "x": 875, "y": 358, "text": "sex:男", "wait_ms": 300},
-    {"index": 4, "clickType": 7, "x": 950, "y": 358, "text": "sex:女", "wait_ms": 300},
+    {"index": 3, "clickType": 7, "x": 875, "y": 358, "text": "sex:\u7537", "wait_ms": 300},
+    {"index": 4, "clickType": 7, "x": 950, "y": 358, "text": "sex:\u5973", "wait_ms": 300},
     {"index": 5, "clickType": 1, "x": 944, "y": 391, "text": "birthday", "wait_ms": 500},
-    {"index": 6, "clickType": 0, "x": 742, "y": 570, "text": "save", "wait_ms": 1000}
+    {"index": 6, "clickType": 0, "x": 742, "y": 570, "text": "save", "wait_ms": 1000},
+    {"index": 7, "clickType": 0, "x": 1039, "y": 257, "text": "post_click_1", "wait_ms": 700},
+    {"index": 8, "clickType": 0, "x": 1213, "y": 316, "text": "post_click_2", "wait_ms": 700},
+    {"index": 9, "clickType": 0, "x": 1253, "y": 242, "text": "post_click_3", "wait_ms": 700},
+    {"index": 10, "clickType": 0, "x": 870, "y": 871, "text": "post_click_4", "wait_ms": 700},
+    {"index": 11, "clickType": 0, "x": 1387, "y": 238, "text": "post_click_5", "wait_ms": 700},
+    {"index": 12, "clickType": 0, "x": 1386, "y": 352, "text": "post_click_6", "wait_ms": 700}
   ]
 }
