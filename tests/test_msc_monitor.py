@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from glkvm_gateway.msc_monitor import ImageFile, MscMonitor
 
@@ -62,6 +63,21 @@ class MscMonitorTests(unittest.TestCase):
             self.assertEqual([path.name for path in copied], ["report.pdf"])
             self.assertTrue((Path(config.output_dir) / "report.pdf").exists())
             self.assertFalse((Path(config.output_dir) / "note.txt").exists())
+
+    def test_image_file_sorting_handles_multiple_pdfs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            monitor = MscMonitor(config, FakeQueue(), "test")
+
+            class FakeFatReader:
+                def __init__(self, image_path: Path) -> None:
+                    self.image_path = image_path
+
+                def iter_files(self):
+                    return [("b.pdf", b"b"), ("a.pdf", b"a")]
+
+            with patch("glkvm_gateway.msc_monitor.FatImageReader", FakeFatReader):
+                self.assertEqual([item.rel for item in monitor._iter_image_pdf_files()], ["a.pdf", "b.pdf"])
 
     def test_ensure_backing_file_attaches_empty_lun(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

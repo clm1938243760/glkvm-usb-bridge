@@ -361,7 +361,7 @@ class MscMonitor:
                 continue
             digest = hashlib.sha256(data).hexdigest()
             files.append(ImageFile(rel=rel, data=data, size=len(data), sha256=digest))
-        return sorted(files)
+        return sorted(files, key=lambda item: item.rel.casefold())
 
     def _write_image_file(self, image_file: ImageFile) -> Path:
         target = self.output_dir / image_file.rel
