@@ -19,6 +19,9 @@ KEY_RELEASE_SECONDS = 0.02
 CHAR_DELAY_SECONDS = 0.025
 MOUSE_SETTLE_SECONDS = 0.06
 MOUSE_HOLD_SECONDS = 0.08
+CAPS_LOCK_KEY_CODE = 0x39
+CAPS_LOCK_LED_MASK = 0x02
+LED_REPORT_POLL_SECONDS = 0.05
 
 KEY: dict[str, tuple[int, int]] = {
     "\n": (0, 0x28),
@@ -74,6 +77,7 @@ class HidController:
         self._pause_event = threading.Event()
         self._pause_reason = ""
         self._caps_lock_assumed_on = False
+        self._keyboard_led_state: int | None = None
 
     async def execute_form(self, task: dict[str, Any]) -> None:
         if not self.config.enabled:
@@ -147,19 +151,28 @@ class HidController:
         return f"powershell -sta -nop -w hidden -c \"Set-Clipboard -Value ({parts})\""
 
     async def ensure_caps_lock_on_windows(self) -> None:
-        command = (
-            "powershell -sta -nop -w hidden -c "
-            "\"if(-not [console]::capslock){$w=new-object -comobject wscript.shell;"
-            "$w.sendkeys('{capslock}')}\""
-        )
-        LOGGER.info("ensure CapsLock is enabled")
-        await self.press_key(0x08, 0x15)  # Win+R
-        await asyncio.sleep(0.35)
-        await self.select_all()
-        await self.type_ascii(command)
-        await self.press_key(0, 0x28)  # Enter
-        await asyncio.sleep(max(0, self.config.caps_lock_wait_ms) / 1000)
-        self._caps_lock_assumed_on = True
+        LOGGER.info("ensure CapsLock is enabled by HID LED report")
+        state = await self._read_keyboard_led_state()
+        if state is not None:
+            self._caps_lock_assumed_on = _caps_lock_led_on(state)
+            if self._caps_lock_assumed_on:
+                return
+        elif self._caps_lock_assumed_on:
+            LOGGER.info("CapsLock LED report unavailable; using previous enabled state")
+            return
+
+        for attempt in range(2):
+            await self.press_key(0, CAPS_LOCK_KEY_CODE)
+            state = await self._wait_keyboard_led_report(max(0, self.config.caps_lock_wait_ms) / 1000)
+            if state is None:
+                self._caps_lock_assumed_on = True
+                LOGGER.warning("CapsLock LED report unavailable after toggle; assuming enabled")
+                return
+            self._caps_lock_assumed_on = _caps_lock_led_on(state)
+            if self._caps_lock_assumed_on:
+                return
+            LOGGER.warning("CapsLock LED report is still off after toggle attempt %d", attempt + 1)
+        LOGGER.warning("CapsLock could not be confirmed enabled")
 
     async def select_all(self) -> None:
         await self.press_key(0x01, 0x04)
@@ -203,10 +216,53 @@ class HidController:
         await asyncio.to_thread(self._write_keyboard_sync, report)
 
     def _write_keyboard_sync(self, report: bytes) -> None:
+        fd = self._ensure_keyboard_fd_sync()
+        os.write(fd, report)
+
+    async def _read_keyboard_led_state(self) -> int | None:
+        new_state = await asyncio.to_thread(self._drain_keyboard_led_reports_sync)
+        if new_state is not None:
+            return new_state
+        return self._keyboard_led_state
+
+    async def _wait_keyboard_led_report(self, timeout_seconds: float) -> int | None:
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            state = await asyncio.to_thread(self._drain_keyboard_led_reports_sync)
+            if state is not None:
+                return state
+            if time.monotonic() >= deadline:
+                return None
+            await asyncio.sleep(LED_REPORT_POLL_SECONDS)
+
+    def _ensure_keyboard_fd_sync(self) -> int:
         if self._keyboard_fd is None:
             self._wait_path(self.config.keyboard_device)
             self._keyboard_fd = os.open(self.config.keyboard_device, os.O_RDWR | getattr(os, "O_NONBLOCK", 0))
-        os.write(self._keyboard_fd, report)
+        return self._keyboard_fd
+
+    def _drain_keyboard_led_reports_sync(self) -> int | None:
+        fd = self._ensure_keyboard_fd_sync()
+        latest: int | None = None
+        while True:
+            try:
+                data = os.read(fd, 8)
+            except BlockingIOError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    break
+                raise
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    break
+                LOGGER.warning("failed to read keyboard LED output report: %s", exc)
+                break
+            if not data:
+                break
+            latest = data[0]
+        if latest is not None:
+            self._keyboard_led_state = latest
+            LOGGER.info("keyboard LED output report=0x%02x caps_lock=%s", latest, _caps_lock_led_on(latest))
+        return latest
 
     async def _write_mouse(self, report: bytes) -> None:
         await asyncio.to_thread(self._write_mouse_sync, report)
@@ -276,6 +332,7 @@ class HidController:
                     pass
         self._keyboard_fd = None
         self._mouse_fd = None
+        self._keyboard_led_state = None
 
 
 def _key_for_char(ch: str, *, caps_lock_on: bool = False) -> tuple[int, int]:
@@ -285,3 +342,7 @@ def _key_for_char(ch: str, *, caps_lock_on: bool = False) -> tuple[int, int]:
     if ch.isupper():
         return 0, code
     return 0x02, code
+
+
+def _caps_lock_led_on(state: int) -> bool:
+    return bool(state & CAPS_LOCK_LED_MASK)
