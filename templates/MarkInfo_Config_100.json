@@ -1,0 +1,13 @@
+{
+  "title": "BodyPass fixed coordinate template",
+  "windowTitleLocation": "",
+  "eventClassList": [
+    {"index": 0, "clickType": 0, "x": 635, "y": 570, "text": "new_input", "wait_ms": 700},
+    {"index": 1, "clickType": 1, "x": 682, "y": 363, "text": "patient_id", "wait_ms": 500},
+    {"index": 2, "clickType": 1, "x": 682, "y": 391, "text": "patient_name", "wait_ms": 700},
+    {"index": 3, "clickType": 7, "x": 875, "y": 358, "text": "sex:男", "wait_ms": 300},
+    {"index": 4, "clickType": 7, "x": 950, "y": 358, "text": "sex:女", "wait_ms": 300},
+    {"index": 5, "clickType": 1, "x": 944, "y": 391, "text": "birthday", "wait_ms": 500},
+    {"index": 6, "clickType": 0, "x": 742, "y": 570, "text": "save", "wait_ms": 1000}
+  ]
+}

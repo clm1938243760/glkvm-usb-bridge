@@ -1,0 +1,13 @@
+[project]
+name = "glkvm-gateway"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "aiohttp",
+  "PyYAML",
+  "Pillow",
+  "evdev",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

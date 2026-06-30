@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from glkvm_gateway.msc_monitor import ImageFile, MscMonitor
+
+
+class FakeQueue:
+    def __init__(self) -> None:
+        self.events = []
+
+    def put(self, event) -> None:
+        self.events.append(event)
+
+
+def msc_config(tmp: str):
+    root = Path(tmp)
+    return SimpleNamespace(
+        enabled=True,
+        gadget_dir=str(root / "gadget"),
+        functions=["mass_storage.0", "mass_storage.1"],
+        function="mass_storage.1",
+        image_path=str(root / "msc" / "ums_shared.img"),
+        image_size_mb=8,
+        label="RKREPORT",
+        mount_dir=str(root / "mnt"),
+        output_dir=str(root / "reports"),
+        state_dir=str(root / "state"),
+        poll_interval_seconds=1,
+        stable_seconds=0,
+        quiet_seconds=0,
+        init_baseline=True,
+        copy_recursive=True,
+        ignore_names=["System Volume Information", "$RECYCLE.BIN"],
+        detach_before_read=False,
+        manage_backing_file=True,
+        read_method="fat_image",
+    )
+
+
+class MscMonitorTests(unittest.TestCase):
+    def test_copy_new_files_only_copies_pdf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            monitor = MscMonitor(config, FakeQueue(), "test")
+            monitor._prepare_dirs()
+            monitor._iter_image_pdf_files = lambda: [
+                ImageFile(
+                    rel="report.pdf",
+                    data=b"%PDF-1.4\n",
+                    size=9,
+                    sha256="a" * 64,
+                )
+            ]
+
+            copied = monitor._copy_new_files()
+
+            self.assertEqual([path.name for path in copied], ["report.pdf"])
+            self.assertTrue((Path(config.output_dir) / "report.pdf").exists())
+            self.assertFalse((Path(config.output_dir) / "note.txt").exists())
+
+    def test_ensure_backing_file_attaches_empty_lun(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            monitor = MscMonitor(config, FakeQueue(), "test")
+            attr = (
+                Path(config.gadget_dir)
+                / "functions"
+                / config.function
+                / "lun.0"
+                / "file"
+            )
+            attr.parent.mkdir(parents=True)
+            attr.write_text("", encoding="utf-8")
+
+            monitor._ensure_backing_file()
+
+            self.assertEqual(attr.read_text(encoding="utf-8"), config.image_path)
+
+    def test_detach_before_read_detaches_and_reattaches_lun(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            config.detach_before_read = True
+            queue = FakeQueue()
+            calls = []
+            monitor = MscMonitor(
+                config,
+                queue,
+                "test",
+                before_host_detach=lambda: calls.append("before") or True,
+                after_host_reattach=lambda: calls.append("after"),
+                after_copy=lambda: calls.append("upload"),
+            )
+            monitor._prepare_dirs()
+            attr = (
+                Path(config.gadget_dir)
+                / "functions"
+                / config.function
+                / "lun.0"
+                / "file"
+            )
+            attr.parent.mkdir(parents=True)
+            attr.write_text(config.image_path, encoding="utf-8")
+            monitor._iter_image_pdf_files = lambda: [
+                ImageFile(
+                    rel="report.pdf",
+                    data=b"%PDF-1.4\n",
+                    size=9,
+                    sha256="a" * 64,
+                )
+            ]
+
+            copied = monitor._copy_new_files()
+
+            self.assertEqual([path.name for path in copied], ["report.pdf"])
+            self.assertEqual(attr.read_text(encoding="utf-8"), config.image_path)
+            self.assertEqual(calls, ["before", "upload", "after"])
+            self.assertIn("msc.host_detached", [event.type for event in queue.events])
+            self.assertIn("msc.host_reattached", [event.type for event in queue.events])
+
+
+if __name__ == "__main__":
+    unittest.main()

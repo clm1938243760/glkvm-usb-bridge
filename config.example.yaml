@@ -1,0 +1,149 @@
+device:
+  id: "glkvm-rv1126-001"
+  location: "workbench"
+  type: "BodyPass"
+
+local_api:
+  enabled: true
+  host: "0.0.0.0"
+  port: 8080
+
+storage:
+  event_log_path: "/userdata/rk_gateway/state/events.jsonl"
+
+patient_api:
+  enabled: true
+  endpoint: "http://192.168.112.139:9061/api/client/getTJPatientInfo"
+  timeout_seconds: 10
+  user_agent: "GLKVM-Gateway"
+  raw_dir: "/userdata/rk_gateway/state/api_raw"
+
+glkvm_api:
+  enabled: true
+  base_url: "https://127.0.0.1"
+  username: "admin"
+  # Fill this only in the device-local config.yaml. Do not commit real passwords.
+  password: ""
+  timeout_seconds: 10
+  verify_tls: false
+  mouse_output: "usb"
+
+hid:
+  enabled: true
+  keyboard_device: "/dev/hidg0"
+  mouse_device: "/dev/hidg1"
+  # GLKVM owns the absolute mouse endpoint; use its official /api/ws protocol for clicks.
+  # Legacy debug modes: "absolute_16" on /dev/hidg1, "relative_5" on /dev/hidg2.
+  mouse_mode: "glkvm_ws"
+  screen_width: 1920
+  screen_height: 1080
+  action_delay_ms: 150
+  start_delay_ms: 150
+  non_ascii_mode: "powershell"
+  powershell_wait_ms: 1800
+  non_ascii_focus_clicks: 1
+  non_ascii_focus_click_interval_ms: 100
+  ensure_caps_lock: true
+  caps_lock_wait_ms: 900
+  template_path: "/userdata/rk_gateway/templates/MarkInfo_Config_100.json"
+
+workflow:
+  patient_code_min_length: 8
+  selection_timeout_seconds: 60
+
+profiles:
+  enabled: true
+  active: "bodypass"
+  items:
+    - id: "bodypass"
+      display_name: "BodyPass"
+      device_type_aliases: ["BodyPass", "人体成分检查"]
+      template_path: "/userdata/rk_gateway/templates/MarkInfo_Config_100.json"
+      enabled: true
+
+screenshot:
+  # The minimal GLKVM gateway does not depend on screenshots or vision.
+  # Keep this disabled unless you explicitly need /snapshot.jpg for debugging.
+  enabled: false
+  endpoint: "https://127.0.0.1/api/streamer/snapshot"
+  timeout_seconds: 5
+  verify_tls: false
+  output_dir: "/userdata/rk_gateway/state/screenshots"
+
+display:
+  enabled: true
+  framebuffer: "/dev/fb0"
+  width: 180
+  height: 456
+  rotation: 90
+  # Empty means auto-detect the active IPv4 address.
+  ip_address: ""
+  font_regular: "/etc/rm10-gui/fonts/IBMPlexSansSC-Regular.ttf"
+  font_medium: "/etc/rm10-gui/fonts/IBMPlexSansSC-Medium.ttf"
+  vendor_service: "/etc/init.d/S39gl-kvm-gui"
+  vendor_pidfile: "/var/run/gl_kvm_gui.pid"
+  startup_seconds: 1.8
+  result_seconds: 3.0
+  large_font: true
+  show_ip: true
+  show_profile: true
+
+scanner:
+  enabled: true
+  # Leave empty to auto-detect a USB keyboard-style barcode scanner.
+  event_device: ""
+  # Optional filters. Fill these only if more than one USB keyboard is attached.
+  name_contains: ""
+  vendor_id: ""
+  product_id: ""
+  # Use 1 so project selection scans like "1" and "2" can reach the workflow.
+  # Patient barcode length is still enforced by workflow.patient_code_min_length.
+  min_length: 1
+  terminator_keys: ["KEY_ENTER", "KEY_KPENTER"]
+  reconnect_seconds: 2.0
+  # A real scanner sends characters quickly; this rejects accidental human typing.
+  max_inter_key_ms: 300
+  # Enable only when the scanner must not type into GLKVM or the controlled host.
+  exclusive_grab: false
+
+msc:
+  enabled: true
+  gadget_dir: "/sys/kernel/config/usb_gadget/rockchip"
+  functions: ["mass_storage.0", "mass_storage.1"]
+  # GLKVM has two MSC functions; .1 is writable and used as the report USB disk.
+  function: "mass_storage.1"
+  image_path: "/userdata/rk_gateway/msc/ums_shared.img"
+  image_size_mb: 128
+  label: "RKREPORT"
+  mount_dir: "/tmp/rk_gateway_msc_mount"
+  output_dir: "/userdata/rk_gateway/reports_pdf"
+  state_dir: "/userdata/rk_gateway/state/msc"
+  poll_interval_seconds: 2
+  stable_seconds: 2
+  quiet_seconds: 2
+  init_baseline: true
+  copy_recursive: true
+  ignore_names: ["System Volume Information", "$RECYCLE.BIN"]
+  detach_before_read: true
+  read_method: "fat_image"
+  manage_backing_file: true
+
+report_pdf:
+  enabled: true
+  # Put generated or copied PDF reports here for upload testing.
+  output_dir: "/userdata/rk_gateway/reports_pdf"
+
+report_upload:
+  enabled: true
+  endpoint: "http://192.168.112.139:9061/api/client/uploadOriginalReport"
+  report_info_path: "/userdata/rk_gateway/device/ReportInfo.xml"
+  state_dir: "/userdata/rk_gateway/state/report_upload"
+  poll_interval_seconds: 5
+  timeout_seconds: 30
+  retry_interval_seconds: 60
+  max_attempts: 3
+  # Existing PDFs are marked as baseline on first start and will not be uploaded.
+  init_baseline: true
+
+logging:
+  level: "INFO"
