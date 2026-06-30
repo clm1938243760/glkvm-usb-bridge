@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from glkvm_gateway.msc_monitor import ImageFile, MscMonitor
+from glkvm_gateway.msc_monitor import FatImageReader, ImageFile, MscMonitor
 
 
 class FakeQueue:
@@ -96,6 +96,59 @@ class MscMonitorTests(unittest.TestCase):
             monitor._ensure_backing_file()
 
             self.assertEqual(attr.read_text(encoding="utf-8"), config.image_path)
+
+    def test_ensure_image_creates_fat16_image_without_mkfs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            queue = FakeQueue()
+            monitor = MscMonitor(config, queue, "test")
+
+            with patch("glkvm_gateway.msc_monitor.shutil.which", return_value=None):
+                result = monitor._ensure_image_sync(force=False)
+
+            image = Path(config.image_path)
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["created"])
+            self.assertTrue(image.exists())
+            self.assertEqual(image.stat().st_size, config.image_size_mb * 1024 * 1024)
+            self.assertEqual(FatImageReader(image).iter_files(), [])
+            self.assertIn("msc.image_created", [event.type for event in queue.events])
+
+    def test_force_ensure_image_detaches_and_reattaches_backing_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            calls = []
+            queue = FakeQueue()
+            monitor = MscMonitor(
+                config,
+                queue,
+                "test",
+                before_host_detach=lambda: calls.append("before") or True,
+                after_host_reattach=lambda: calls.append("after"),
+            )
+            monitor._prepare_dirs()
+            Path(config.image_path).write_bytes(b"old image")
+            attr = (
+                Path(config.gadget_dir)
+                / "functions"
+                / config.function
+                / "lun.0"
+                / "file"
+            )
+            attr.parent.mkdir(parents=True)
+            attr.write_text(config.image_path, encoding="utf-8")
+
+            with patch("glkvm_gateway.msc_monitor.shutil.which", return_value=None):
+                result = monitor._ensure_image_sync(force=True)
+
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["created"])
+            self.assertEqual(attr.read_text(encoding="utf-8"), config.image_path)
+            self.assertEqual(calls, ["before", "after"])
+            self.assertEqual(
+                [event.type for event in queue.events],
+                ["msc.host_detached", "msc.image_created", "msc.host_reattached"],
+            )
 
     def test_detach_before_read_reattaches_lun_before_upload_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

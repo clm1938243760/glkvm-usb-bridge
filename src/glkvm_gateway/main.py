@@ -67,6 +67,7 @@ class LocalApi:
                 web.post("/template/validate", self.template_validate),
                 web.post("/display/state", self.display_state),
                 web.get("/msc/status", self.msc_status),
+                web.post("/msc/create", self.msc_create),
                 web.post("/msc/scan", self.msc_scan),
                 web.get("/reports/status", self.reports_status),
                 web.post("/reports/scan", self.reports_scan),
@@ -237,6 +238,22 @@ class LocalApi:
 
     async def msc_status(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "msc": self.msc_monitor.status()})
+
+    async def msc_create(self, request: web.Request) -> web.Response:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            return web.json_response({"ok": False, "error": "json body must be an object"}, status=400)
+        force = bool(payload.get("force", False))
+        try:
+            result = await self.msc_monitor.ensure_image(force=force)
+        except Exception as exc:
+            logging.getLogger(__name__).exception("manual msc image creation failed")
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+        result["status"] = self.msc_monitor.status()
+        return web.json_response(result)
 
     async def msc_scan(self, request: web.Request) -> web.Response:
         try:

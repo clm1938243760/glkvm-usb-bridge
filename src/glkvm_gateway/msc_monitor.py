@@ -125,6 +125,12 @@ class MscMonitor:
             "status": self.status(),
         }
 
+    async def ensure_image(self, *, force: bool = False) -> dict[str, object]:
+        if not self.config.enabled:
+            return {"ok": False, "error": "msc monitor disabled"}
+        self._prepare_dirs()
+        return await asyncio.to_thread(self._ensure_image_sync, force)
+
     def _prepare_dirs(self) -> None:
         self.image_path.parent.mkdir(parents=True, exist_ok=True)
         self.mount_dir.mkdir(parents=True, exist_ok=True)
@@ -142,12 +148,110 @@ class MscMonitor:
             self._write_last_mtime(current_mtime)
             LOGGER.info("msc init baseline mtime=%s", current_mtime)
 
+    def _ensure_image_sync(self, force: bool = False) -> dict[str, object]:
+        self._prepare_dirs()
+        existed = self.image_path.exists()
+        if existed and not force:
+            self._ensure_backing_file()
+            return {
+                "ok": True,
+                "created": False,
+                "force": False,
+                "image_path": str(self.image_path),
+                "status": self.status(),
+            }
+
+        detached = False
+        callback_active = False
+        if self.config.manage_backing_file:
+            if self.before_host_detach:
+                try:
+                    if not self.before_host_detach():
+                        return {
+                            "ok": False,
+                            "deferred": True,
+                            "error": "msc image creation deferred",
+                            "status": self.status(),
+                        }
+                    callback_active = True
+                except Exception as exc:
+                    LOGGER.exception("msc before_host_detach callback failed")
+                    return {"ok": False, "error": str(exc), "status": self.status()}
+            self._in_critical = True
+
+        try:
+            if self.config.manage_backing_file:
+                self._detach_mass_storage_file()
+                detached = True
+                self._host_detached = True
+                self.queue.put(
+                    GatewayEvent(
+                        type="msc.host_detached",
+                        device_id=self.device_id,
+                        payload={"image_path": str(self.image_path), "function": self.config.function},
+                    )
+                )
+            self._create_image()
+            current_mtime = self._image_mtime()
+            if current_mtime:
+                self._write_last_mtime(current_mtime)
+            self.queue.put(
+                GatewayEvent(
+                    type="msc.image_created",
+                    device_id=self.device_id,
+                    payload={
+                        "image_path": str(self.image_path),
+                        "bytes": self.image_path.stat().st_size,
+                        "force": force,
+                    },
+                )
+            )
+            return {
+                "ok": True,
+                "created": True,
+                "force": force,
+                "image_path": str(self.image_path),
+                "image_size": self.image_path.stat().st_size,
+                "status": self.status(),
+            }
+        finally:
+            if detached:
+                self._attach_mass_storage_file()
+                self._host_detached = False
+                self.queue.put(
+                    GatewayEvent(
+                        type="msc.host_reattached",
+                        device_id=self.device_id,
+                        payload={"image_path": str(self.image_path), "function": self.config.function},
+                    )
+                )
+            if callback_active and self.after_host_reattach:
+                try:
+                    self.after_host_reattach()
+                except Exception:
+                    LOGGER.exception("msc after_host_reattach callback failed")
+            self._in_critical = False
+
     def _create_image(self) -> None:
         size_mb = max(8, self.config.image_size_mb)
+        self.image_path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = self.image_path.with_suffix(self.image_path.suffix + ".tmp")
         if temp_path.exists():
             temp_path.unlink()
         LOGGER.info("create msc image: %s size=%sMiB", self.image_path, size_mb)
+        if shutil.which("mkfs.vfat"):
+            try:
+                self._create_image_with_mkfs(temp_path, size_mb)
+                temp_path.replace(self.image_path)
+                return
+            except Exception:
+                LOGGER.exception("mkfs.vfat image creation failed; falling back to built-in FAT16 formatter")
+                if temp_path.exists():
+                    temp_path.unlink()
+        self._create_fat16_image(temp_path, size_mb)
+        temp_path.replace(self.image_path)
+
+    def _create_image_with_mkfs(self, temp_path: Path, size_mb: int) -> None:
         subprocess.run(
             ["dd", "if=/dev/zero", f"of={temp_path}", "bs=1M", f"count={size_mb}"],
             stdout=subprocess.PIPE,
@@ -160,7 +264,93 @@ class MscMonitor:
             stderr=subprocess.PIPE,
             check=True,
         )
-        temp_path.replace(self.image_path)
+
+    def _create_fat16_image(self, temp_path: Path, size_mb: int) -> None:
+        total_sectors = size_mb * 1024 * 1024 // 512
+        reserved = 1
+        num_fats = 2
+        root_entries = 512
+        root_dir_sectors = ((root_entries * 32) + 511) // 512
+        sectors_per_cluster, sectors_per_fat, cluster_count = self._fat16_layout(
+            total_sectors,
+            reserved,
+            num_fats,
+            root_dir_sectors,
+        )
+        label = self._fat_label()
+        boot = bytearray(512)
+        boot[0:3] = b"\xeb\x3c\x90"
+        boot[3:11] = b"MSDOS5.0"
+        boot[11:13] = (512).to_bytes(2, "little")
+        boot[13] = sectors_per_cluster
+        boot[14:16] = reserved.to_bytes(2, "little")
+        boot[16] = num_fats
+        boot[17:19] = root_entries.to_bytes(2, "little")
+        if total_sectors <= 0xFFFF:
+            boot[19:21] = total_sectors.to_bytes(2, "little")
+        else:
+            boot[19:21] = (0).to_bytes(2, "little")
+            boot[32:36] = total_sectors.to_bytes(4, "little")
+        boot[21] = 0xF8
+        boot[22:24] = sectors_per_fat.to_bytes(2, "little")
+        boot[24:26] = (63).to_bytes(2, "little")
+        boot[26:28] = (255).to_bytes(2, "little")
+        boot[36] = 0x80
+        boot[38] = 0x29
+        boot[39:43] = (int(time.time()) & 0xFFFFFFFF).to_bytes(4, "little")
+        boot[43:54] = label
+        boot[54:62] = b"FAT16   "
+        boot[510:512] = b"\x55\xaa"
+
+        fat = bytearray(sectors_per_fat * 512)
+        fat[0:4] = b"\xf8\xff\xff\xff"
+        root = bytearray(root_dir_sectors * 512)
+        root[0:11] = label
+        root[11] = 0x08
+
+        with temp_path.open("wb") as handle:
+            handle.truncate(total_sectors * 512)
+            handle.seek(0)
+            handle.write(boot)
+            handle.seek(reserved * 512)
+            for index in range(num_fats):
+                handle.seek((reserved + index * sectors_per_fat) * 512)
+                handle.write(fat)
+            root_offset = (reserved + num_fats * sectors_per_fat) * 512
+            handle.seek(root_offset)
+            handle.write(root)
+        LOGGER.info(
+            "built-in FAT16 image created path=%s size=%sMiB spc=%s spf=%s clusters=%s",
+            temp_path,
+            size_mb,
+            sectors_per_cluster,
+            sectors_per_fat,
+            cluster_count,
+        )
+
+    def _fat16_layout(
+        self,
+        total_sectors: int,
+        reserved: int,
+        num_fats: int,
+        root_dir_sectors: int,
+    ) -> tuple[int, int, int]:
+        for sectors_per_cluster in (1, 2, 4, 8, 16, 32, 64):
+            sectors_per_fat = 1
+            while True:
+                data_sectors = total_sectors - reserved - root_dir_sectors - num_fats * sectors_per_fat
+                cluster_count = data_sectors // sectors_per_cluster
+                next_sectors_per_fat = ((cluster_count + 2) * 2 + 511) // 512
+                if next_sectors_per_fat == sectors_per_fat:
+                    break
+                sectors_per_fat = next_sectors_per_fat
+            if 4085 <= cluster_count < 65525:
+                return sectors_per_cluster, sectors_per_fat, cluster_count
+        raise ValueError(f"image size cannot be formatted as FAT16: sectors={total_sectors}")
+
+    def _fat_label(self) -> bytes:
+        label = "".join(ch for ch in self.config.label.upper() if ch.isalnum() or ch in " $%'-_@~`!(){}^#&")
+        return label.encode("ascii", errors="ignore")[:11].ljust(11, b" ")
 
     def _ensure_backing_file(self) -> None:
         if not self.config.manage_backing_file:
