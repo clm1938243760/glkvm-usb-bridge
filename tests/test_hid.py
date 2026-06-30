@@ -68,7 +68,7 @@ class HidControllerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(hid.calls, [("click", 10, 20)])
 
-    async def test_patient_id_field_does_not_repeat_caps_lock_check(self) -> None:
+    async def test_patient_id_field_confirms_caps_lock_again(self) -> None:
         hid = FakeHidController(hid_config(ensure_caps_lock=True))
 
         await hid.execute_form(
@@ -79,7 +79,7 @@ class HidControllerTests(unittest.IsolatedAsyncioTestCase):
             }
         )
 
-        self.assertEqual(hid.calls, [("caps",), ("input", "P001", 10, 20)])
+        self.assertEqual(hid.calls, [("caps",), ("caps",), ("input", "P001", 10, 20)])
 
     def test_caps_lock_key_mapping_does_not_shift_uppercase_letters(self) -> None:
         self.assertEqual(_key_for_char("P", caps_lock_on=False), (0x02, 0x13))
