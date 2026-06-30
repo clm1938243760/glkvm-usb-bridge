@@ -199,7 +199,7 @@ def discover_scanners(config: ScannerConfig) -> list[ScannerDevice]:
         try:
             device = InputDevice(path)
             candidate = _score_device(device, config, ecodes)
-        except (FileNotFoundError, OSError, PermissionError):
+        except (FileNotFoundError, OSError, PermissionError, UnicodeDecodeError):
             continue
         finally:
             if device is not None:
@@ -215,8 +215,8 @@ def _score_device(device: Any, config: ScannerConfig, ecodes: Any) -> ScannerDev
     if not required.issubset(keys):
         return None
 
-    name = str(device.name or "")
-    phys = str(device.phys or "")
+    name = _safe_device_text(device, "name")
+    phys = _safe_device_text(device, "phys")
     vendor_id = int(device.info.vendor or 0)
     product_id = int(device.info.product or 0)
     if config.name_contains and config.name_contains.casefold() not in name.casefold():
@@ -241,6 +241,15 @@ def _score_device(device: Any, config: ScannerConfig, ecodes: Any) -> ScannerDev
     if any(word in haystack for word in ("gpio", "button", "power", "remote", "consumer control")):
         score -= 100
     return ScannerDevice(device.path, name, phys, vendor_id, product_id, score)
+
+
+def _safe_device_text(device: Any, attr: str) -> str:
+    try:
+        value = getattr(device, attr, "")
+    except UnicodeDecodeError:
+        LOGGER.warning("ignore non-utf8 input device %s for %s", attr, getattr(device, "path", "unknown"))
+        return ""
+    return str(value or "")
 
 
 def _evdev() -> tuple[Any, Any, Any]:

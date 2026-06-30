@@ -27,6 +27,21 @@ class FakeDevice:
         return {FakeEcodes.EV_KEY: list(self._keys)}
 
 
+class BrokenNameDevice:
+    def __init__(self, keys: set[int]) -> None:
+        self.path = "/dev/input/event8"
+        self.phys = "usb-ff540000.usb-1/input0"
+        self.info = SimpleNamespace(vendor=0x1234, product=0x5678)
+        self._keys = keys
+
+    @property
+    def name(self) -> str:
+        raise UnicodeDecodeError("utf-8", b"\xe8", 0, 1, "invalid continuation byte")
+
+    def capabilities(self):
+        return {FakeEcodes.EV_KEY: list(self._keys)}
+
+
 def scanner_config(**overrides):
     values = {
         "enabled": True,
@@ -70,6 +85,12 @@ class ScannerDiscoveryTests(unittest.TestCase):
     def test_non_keyboard_is_rejected(self) -> None:
         device = FakeDevice("GPIO Buttons", "gpio-keys/input0", 0, 0, {FakeEcodes.KEY_ENTER})
         self.assertIsNone(_score_device(device, scanner_config(), FakeEcodes))
+
+    def test_non_utf8_device_name_does_not_break_scoring(self) -> None:
+        device = BrokenNameDevice(self.keyboard_keys)
+        result = _score_device(device, scanner_config(), FakeEcodes)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.name, "")
 
 
 if __name__ == "__main__":
