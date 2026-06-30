@@ -141,6 +141,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["choice_list"][0]["exam_item"], "人体成分检查")
         self.assertEqual(result["task"]["exam_item"], "人体成分检查")
+        json.dumps(result, ensure_ascii=False)
 
     async def test_multiple_matching_projects_waits_for_scanner_selection(self) -> None:
         queue = FakeQueue()

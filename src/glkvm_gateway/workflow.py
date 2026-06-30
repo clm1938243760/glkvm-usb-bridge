@@ -125,7 +125,8 @@ class GatewayWorkflow:
         return str(getattr(profiles[0], "id", "default")) if profiles else "default"
 
     async def preview_scan(self, code: str) -> dict[str, Any]:
-        return await self._prepare_scan(code, update_status=False, emit_events=False)
+        prepared = await self._prepare_scan(code, update_status=False, emit_events=False)
+        return _public_scan_result(prepared)
 
     async def handle_scan(self, code: str) -> dict[str, Any]:
         scan = _normalize_scan(code)
@@ -387,6 +388,13 @@ def _safe_record(record: dict[str, Any]) -> dict[str, Any]:
         for key, value in record.items()
         if isinstance(value, (str, int, float, bool)) or value is None
     }
+
+
+def _public_scan_result(result: dict[str, Any]) -> dict[str, Any]:
+    public = dict(result)
+    if "choices" in public:
+        public["choices"] = list(public.get("choice_list", []))
+    return public
 
 
 def _record_item(record: dict[str, Any]) -> dict[str, str]:
