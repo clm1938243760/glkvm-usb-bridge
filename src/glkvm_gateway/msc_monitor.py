@@ -244,6 +244,9 @@ class MscMonitor:
         if self._defer_read(self._image_mtime(), "before copy"):
             return None
         if self.config.detach_before_read:
+            if not self._has_unseen_pdf_files():
+                LOGGER.info("msc image changed but no unseen PDF files were found; skip host detach")
+                return []
             return self._copy_new_files_detached()
         return self._copy_new_files_from_image()
 
@@ -332,6 +335,14 @@ class MscMonitor:
                 )
             )
         return copied
+
+    def _has_unseen_pdf_files(self) -> bool:
+        try:
+            records = self._load_records()
+            return any(image_file.signature not in records for image_file in self._iter_image_pdf_files())
+        except Exception:
+            LOGGER.exception("msc preflight scan failed; falling back to detached read")
+            return True
 
     def _iter_image_pdf_files(self) -> list[ImageFile]:
         reader = FatImageReader(self.image_path)

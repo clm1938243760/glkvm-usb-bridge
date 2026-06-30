@@ -122,6 +122,36 @@ class MscMonitorTests(unittest.TestCase):
             self.assertIn("msc.host_detached", [event.type for event in queue.events])
             self.assertIn("msc.host_reattached", [event.type for event in queue.events])
 
+    def test_detach_before_read_skips_detach_when_no_unseen_pdf_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            config.detach_before_read = True
+            queue = FakeQueue()
+            calls = []
+            monitor = MscMonitor(
+                config,
+                queue,
+                "test",
+                before_host_detach=lambda: calls.append("before") or True,
+                after_host_reattach=lambda: calls.append("after"),
+                after_copy=lambda: calls.append("upload"),
+            )
+            monitor._prepare_dirs()
+            image_file = ImageFile(
+                rel="report.pdf",
+                data=b"%PDF-1.4\n",
+                size=9,
+                sha256="a" * 64,
+            )
+            monitor._iter_image_pdf_files = lambda: [image_file]
+            monitor.seen_db.write_text(image_file.signature + "\n", encoding="utf-8")
+
+            copied = monitor._copy_new_files()
+
+            self.assertEqual(copied, [])
+            self.assertEqual(calls, [])
+            self.assertNotIn("msc.host_detached", [event.type for event in queue.events])
+
     def test_detach_before_read_can_upload_before_reattach(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = msc_config(tmp)
