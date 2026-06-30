@@ -57,7 +57,7 @@ profiles:
   items:
     - id: "bodypass"
       display_name: "BodyPass"
-      device_type_aliases: ["BodyPass", "人体成分检查"]
+      device_type_aliases: ["BodyPass", "\u4eba\u4f53\u6210\u5206\u68c0\u67e5"]
       template_path: "/userdata/rk_gateway/templates/MarkInfo_Config_100.json"
       enabled: true
 

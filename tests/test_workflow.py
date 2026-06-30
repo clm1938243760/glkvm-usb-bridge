@@ -36,7 +36,9 @@ class FakePatientApi:
         return self.records
 
 
-def app_config(template_path: str):
+def app_config(template_path: str, aliases=None):
+    if aliases is None:
+        aliases = ["BodyPass", "人体成分检查"]
     return SimpleNamespace(
         device=SimpleNamespace(id="glkvm-test", type="BodyPass"),
         hid=SimpleNamespace(template_path=template_path),
@@ -48,7 +50,7 @@ def app_config(template_path: str):
                 SimpleNamespace(
                     id="bodypass",
                     display_name="BodyPass",
-                    device_type_aliases=["BodyPass", "人体成分检查"],
+                    device_type_aliases=aliases,
                     template_path=template_path,
                     enabled=True,
                 )
@@ -121,6 +123,24 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(len(hid.tasks), 1)
         self.assertGreaterEqual(len(queue.events), 4)
+
+    async def test_bodypass_matches_human_body_composition_project_by_default(self) -> None:
+        queue = FakeQueue()
+        hid = FakeHid()
+        workflow = GatewayWorkflow(
+            app_config(str(self.template_path), aliases=["BodyPass", "??????"]),
+            queue,
+            hid,
+            patient_api=FakePatientApi(
+                [{"exam_item": "人体成分检查", "patient_id": "P001", "patient_name": "A"}]
+            ),
+        )
+
+        result = await workflow.preview_scan("P001")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["choice_list"][0]["exam_item"], "人体成分检查")
+        self.assertEqual(result["task"]["exam_item"], "人体成分检查")
 
     async def test_multiple_matching_projects_waits_for_scanner_selection(self) -> None:
         queue = FakeQueue()

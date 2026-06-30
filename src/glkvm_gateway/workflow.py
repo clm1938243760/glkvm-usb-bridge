@@ -34,6 +34,13 @@ STATUS_WAITING_TITLE = "等待患者报到"
 STATUS_WAITING_DETAIL = "请扫描患者条码"
 
 EXAM_ITEM_KEYS = ("exam_item", "exam_item_name", "examItemName", "examItem")
+DEFAULT_PROFILE_ALIASES = {
+    "bodypass": (
+        "\u4eba\u4f53\u6210\u5206\u68c0\u67e5",
+        "\u4eba\u4f53\u6210\u4efd\u68c0\u67e5",
+        "\u4eba\u4f53\u6210\u5206",
+    )
+}
 
 
 @dataclass(frozen=True)
@@ -449,7 +456,11 @@ def _profile_matches_exam_item(profile: Any, exam_item: str) -> bool:
     if not candidate:
         return False
     aliases = list(getattr(profile, "device_type_aliases", []) or [])
-    aliases.extend([str(getattr(profile, "display_name", "") or ""), str(getattr(profile, "id", "") or "")])
+    profile_id = str(getattr(profile, "id", "") or "")
+    display_name = str(getattr(profile, "display_name", "") or "")
+    aliases.extend([display_name, profile_id])
+    aliases.extend(DEFAULT_PROFILE_ALIASES.get(profile_id.casefold(), ()))
+    aliases.extend(DEFAULT_PROFILE_ALIASES.get(display_name.casefold(), ()))
     for alias in aliases:
         target = _normalize_exam_item(str(alias))
         if target and (candidate == target or target in candidate or candidate in target):
