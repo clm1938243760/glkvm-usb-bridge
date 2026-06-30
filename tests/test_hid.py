@@ -13,7 +13,7 @@ if "aiohttp" not in sys.modules:
     aiohttp.WSMsgType = SimpleNamespace(CLOSED="closed", ERROR="error")
     sys.modules["aiohttp"] = aiohttp
 
-from glkvm_gateway.hid import CAPS_LOCK_KEY_CODE, HidController, _caps_lock_led_on, _key_for_char
+from glkvm_gateway.hid import CAPS_LOCK_KEY_CODE, SCROLL_LOCK_KEY_CODE, HidController, _caps_lock_led_on, _key_for_char
 
 
 def hid_config(**overrides):
@@ -94,15 +94,77 @@ class HidControllerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LedHidController(HidController):
+    def __init__(self, read_states=(), wait_states=(), refresh_states=()):
+        super().__init__(hid_config(ensure_caps_lock=True, caps_lock_wait_ms=0))
+        self.read_states = list(read_states)
+        self.wait_states = list(wait_states)
+        self.refresh_states = list(refresh_states)
+        self.pressed = []
+        self.refreshed = 0
+
+    async def _read_keyboard_led_state(self):
+        if self.read_states:
+            return self.read_states.pop(0)
+        return None
+
+    async def _wait_keyboard_led_report(self, timeout_seconds: float):
+        if self.wait_states:
+            return self.wait_states.pop(0)
+        return None
+
+    async def _refresh_keyboard_led_state(self):
+        self.refreshed += 1
+        if self.refresh_states:
+            return self.refresh_states.pop(0)
+        return None
+
+    async def press_key(self, mod: int, code: int) -> None:
+        self.pressed.append((mod, code))
+
+
+class CapsLockLedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_caps_lock_led_on_does_not_press_key(self) -> None:
+        hid = LedHidController(read_states=[0x02])
+
+        await hid.ensure_caps_lock_on_windows()
+
+        self.assertEqual(hid.pressed, [])
+        self.assertEqual(hid.refreshed, 0)
+        self.assertTrue(hid._caps_lock_assumed_on)
+
+    async def test_caps_lock_led_off_presses_caps_lock_once(self) -> None:
+        hid = LedHidController(read_states=[0x00], wait_states=[0x02])
+
+        await hid.ensure_caps_lock_on_windows()
+
+        self.assertEqual(hid.pressed, [(0, CAPS_LOCK_KEY_CODE)])
+        self.assertTrue(hid._caps_lock_assumed_on)
+
+    async def test_stale_cached_led_state_is_not_trusted(self) -> None:
+        hid = LedHidController(read_states=[None], refresh_states=[0x00], wait_states=[0x02])
+        hid._keyboard_led_state = 0x02
+
+        await hid.ensure_caps_lock_on_windows()
+
+        self.assertEqual(hid.refreshed, 1)
+        self.assertEqual(hid.pressed, [(0, CAPS_LOCK_KEY_CODE)])
+        self.assertTrue(hid._caps_lock_assumed_on)
+
+    async def test_unknown_led_refreshes_after_toggle(self) -> None:
+        hid = LedHidController(read_states=[None], refresh_states=[0x00, 0x02], wait_states=[None])
+
+        await hid.ensure_caps_lock_on_windows()
+
+        self.assertEqual(hid.refreshed, 2)
+        self.assertEqual(hid.pressed, [(0, CAPS_LOCK_KEY_CODE)])
+        self.assertTrue(hid._caps_lock_assumed_on)
+
+
+class ScrollRefreshHidController(HidController):
     def __init__(self, states):
         super().__init__(hid_config(ensure_caps_lock=True, caps_lock_wait_ms=0))
         self.states = list(states)
         self.pressed = []
-
-    async def _read_keyboard_led_state(self):
-        if self.states:
-            return self.states.pop(0)
-        return None
 
     async def _wait_keyboard_led_report(self, timeout_seconds: float):
         if self.states:
@@ -113,30 +175,14 @@ class LedHidController(HidController):
         self.pressed.append((mod, code))
 
 
-class CapsLockLedTests(unittest.IsolatedAsyncioTestCase):
-    async def test_caps_lock_led_on_does_not_press_key(self) -> None:
-        hid = LedHidController([0x02])
+class ScrollLockRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refresh_toggles_scroll_lock_twice_and_returns_latest_led(self) -> None:
+        hid = ScrollRefreshHidController([0x06, 0x02])
 
-        await hid.ensure_caps_lock_on_windows()
+        state = await hid._refresh_keyboard_led_state()
 
-        self.assertEqual(hid.pressed, [])
-        self.assertTrue(hid._caps_lock_assumed_on)
-
-    async def test_caps_lock_led_off_presses_caps_lock_once(self) -> None:
-        hid = LedHidController([0x00, 0x02])
-
-        await hid.ensure_caps_lock_on_windows()
-
-        self.assertEqual(hid.pressed, [(0, CAPS_LOCK_KEY_CODE)])
-        self.assertTrue(hid._caps_lock_assumed_on)
-
-    async def test_unknown_led_retries_if_first_toggle_reports_off(self) -> None:
-        hid = LedHidController([None, 0x00, 0x02])
-
-        await hid.ensure_caps_lock_on_windows()
-
-        self.assertEqual(hid.pressed, [(0, CAPS_LOCK_KEY_CODE), (0, CAPS_LOCK_KEY_CODE)])
-        self.assertTrue(hid._caps_lock_assumed_on)
+        self.assertEqual(state, 0x02)
+        self.assertEqual(hid.pressed, [(0, SCROLL_LOCK_KEY_CODE), (0, SCROLL_LOCK_KEY_CODE)])
 
 
 if __name__ == "__main__":

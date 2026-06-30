@@ -20,6 +20,7 @@ CHAR_DELAY_SECONDS = 0.025
 MOUSE_SETTLE_SECONDS = 0.06
 MOUSE_HOLD_SECONDS = 0.08
 CAPS_LOCK_KEY_CODE = 0x39
+SCROLL_LOCK_KEY_CODE = 0x47
 CAPS_LOCK_LED_MASK = 0x02
 LED_REPORT_POLL_SECONDS = 0.05
 
@@ -116,7 +117,7 @@ class HidController:
             await self.click(x, y)
             await asyncio.sleep(0.03)
             await self.select_all()
-            await self.type_ascii(text, caps_lock_on=self.config.ensure_caps_lock)
+            await self.type_ascii(text, caps_lock_on=self._caps_lock_assumed_on)
             return
         if self.config.non_ascii_mode == "powershell":
             await self.paste_text_windows(text, x, y)
@@ -153,21 +154,21 @@ class HidController:
     async def ensure_caps_lock_on_windows(self) -> None:
         LOGGER.info("ensure CapsLock is enabled by HID LED report")
         state = await self._read_keyboard_led_state()
+        if state is None:
+            state = await self._refresh_keyboard_led_state()
         if state is not None:
             self._caps_lock_assumed_on = _caps_lock_led_on(state)
             if self._caps_lock_assumed_on:
                 return
-        elif self._caps_lock_assumed_on:
-            LOGGER.info("CapsLock LED report unavailable; using previous enabled state")
-            return
 
         for attempt in range(2):
             await self.press_key(0, CAPS_LOCK_KEY_CODE)
             state = await self._wait_keyboard_led_report(max(0, self.config.caps_lock_wait_ms) / 1000)
             if state is None:
-                self._caps_lock_assumed_on = True
-                LOGGER.warning("CapsLock LED report unavailable after toggle; assuming enabled")
-                return
+                state = await self._refresh_keyboard_led_state()
+            if state is None:
+                LOGGER.warning("CapsLock LED report unavailable after toggle attempt %d", attempt + 1)
+                continue
             self._caps_lock_assumed_on = _caps_lock_led_on(state)
             if self._caps_lock_assumed_on:
                 return
@@ -220,10 +221,19 @@ class HidController:
         os.write(fd, report)
 
     async def _read_keyboard_led_state(self) -> int | None:
-        new_state = await asyncio.to_thread(self._drain_keyboard_led_reports_sync)
-        if new_state is not None:
-            return new_state
-        return self._keyboard_led_state
+        return await asyncio.to_thread(self._drain_keyboard_led_reports_sync)
+
+    async def _refresh_keyboard_led_state(self) -> int | None:
+        # ScrollLock is harmless for this workflow and makes Windows send a fresh LED output report.
+        LOGGER.info("refresh keyboard LED output report via ScrollLock")
+        latest: int | None = None
+        timeout_seconds = max(0, self.config.caps_lock_wait_ms) / 1000
+        for _ in range(2):
+            await self.press_key(0, SCROLL_LOCK_KEY_CODE)
+            state = await self._wait_keyboard_led_report(timeout_seconds)
+            if state is not None:
+                latest = state
+        return latest
 
     async def _wait_keyboard_led_report(self, timeout_seconds: float) -> int | None:
         deadline = time.monotonic() + timeout_seconds
