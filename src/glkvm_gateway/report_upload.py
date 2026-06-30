@@ -5,6 +5,7 @@ import concurrent.futures
 import hashlib
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -36,6 +37,7 @@ class ReportUploadWorker:
         self.state_dir = Path(config.state_dir)
         self.records_file = self.state_dir / "uploads.jsonl"
         self._stop = asyncio.Event()
+        self._scan_lock = threading.Lock()
 
     def stop(self) -> None:
         self._stop.set()
@@ -66,7 +68,7 @@ class ReportUploadWorker:
         await asyncio.to_thread(self._init_baseline_if_needed)
         while not self._stop.is_set():
             try:
-                await asyncio.to_thread(self._scan_once)
+                await asyncio.to_thread(self.scan_once_sync)
             except (asyncio.CancelledError, concurrent.futures.CancelledError):
                 return
             except Exception:
@@ -82,7 +84,8 @@ class ReportUploadWorker:
         if not self.config.endpoint:
             return {"ok": False, "error": "report upload endpoint is empty"}
         self._prepare_dirs()
-        return self._scan_once()
+        with self._scan_lock:
+            return self._scan_once()
 
     def _prepare_dirs(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)

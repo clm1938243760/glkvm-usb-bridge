@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import concurrent.futures
 import tempfile
+import threading
+import time
 import unittest
 import sys
 import types
@@ -122,6 +125,58 @@ class ReportUploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(uploaded, ["reports/nested.pdf", "top.pdf"])
             records = (root / "state" / "uploads.jsonl").read_text(encoding="utf-8")
             self.assertIn('"relative_path":"reports/nested.pdf"', records)
+
+    def test_concurrent_scan_once_uploads_each_pdf_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "reports"
+            pdf = reports / "one.pdf"
+            report_info = root / "ReportInfo.xml"
+            reports.mkdir(parents=True)
+            pdf.write_bytes(b"%PDF-1.4 one\n")
+            report_info.write_text("<ReportInfo />", encoding="utf-8")
+            queue = FakeQueue()
+            worker = ReportUploadWorker(
+                config=SimpleNamespace(
+                    enabled=True,
+                    endpoint="http://127.0.0.1/upload",
+                    report_info_path=str(report_info),
+                    state_dir=str(root / "state"),
+                    poll_interval_seconds=1,
+                    timeout_seconds=1,
+                    retry_interval_seconds=1,
+                    max_attempts=1,
+                    init_baseline=False,
+                ),
+                report_pdf_config=SimpleNamespace(output_dir=str(reports)),
+                queue=queue,
+                device_id="test",
+            )
+            start = threading.Barrier(2)
+            uploaded = []
+            uploaded_lock = threading.Lock()
+
+            def fake_upload(path: Path) -> tuple[bool, str, str]:
+                with uploaded_lock:
+                    uploaded.append(path.name)
+                time.sleep(0.1)
+                return True, "", "ok"
+
+            def scan() -> dict[str, object]:
+                start.wait(timeout=5)
+                return worker.scan_once_sync()
+
+            worker._upload = fake_upload
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(scan), pool.submit(scan)]
+                results = [future.result(timeout=5) for future in futures]
+
+            self.assertEqual(uploaded, ["one.pdf"])
+            self.assertEqual(sum(int(result["uploaded"]) for result in results), 1)
+            self.assertEqual(sum(int(result["skipped"]) for result in results), 1)
+            self.assertEqual([event.type for event in queue.events], ["report.uploaded"])
+            records = (root / "state" / "uploads.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(records), 1)
 
 
 if __name__ == "__main__":
