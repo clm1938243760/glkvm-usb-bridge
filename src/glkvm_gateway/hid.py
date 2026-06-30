@@ -73,6 +73,7 @@ class HidController:
         self._glkvm_mouse = GlkvmWsMouse(glkvm_api, config.screen_width, config.screen_height) if glkvm_api else None
         self._pause_event = threading.Event()
         self._pause_reason = ""
+        self._caps_lock_assumed_on = False
 
     async def execute_form(self, task: dict[str, Any]) -> None:
         if not self.config.enabled:
@@ -111,17 +112,17 @@ class HidController:
             await self.click(x, y)
             await asyncio.sleep(0.03)
             await self.select_all()
-            await self.type_ascii(text)
+            await self.type_ascii(text, caps_lock_on=self.config.ensure_caps_lock)
             return
         if self.config.non_ascii_mode == "powershell":
             await self.paste_text_windows(text, x, y)
             return
         LOGGER.warning("skip non-ascii text: %s", text)
 
-    async def type_ascii(self, text: str) -> None:
+    async def type_ascii(self, text: str, *, caps_lock_on: bool = False) -> None:
         await self._wait_if_paused()
         for ch in text:
-            mod, code = KEY[ch]
+            mod, code = _key_for_char(ch, caps_lock_on=caps_lock_on)
             await self.press_key(mod, code)
             await asyncio.sleep(CHAR_DELAY_SECONDS)
 
@@ -130,7 +131,7 @@ class HidController:
         await self.press_key(0x08, 0x15)  # Win+R
         await asyncio.sleep(0.35)
         await self.select_all()
-        await self.type_ascii(command)
+        await self.type_ascii(command, caps_lock_on=self._caps_lock_assumed_on)
         await self.press_key(0, 0x28)  # Enter
         await asyncio.sleep(self.config.powershell_wait_ms / 1000)
         clicks = max(1, self.config.non_ascii_focus_clicks)
@@ -158,6 +159,7 @@ class HidController:
         await self.type_ascii(command)
         await self.press_key(0, 0x28)  # Enter
         await asyncio.sleep(max(0, self.config.caps_lock_wait_ms) / 1000)
+        self._caps_lock_assumed_on = True
 
     async def select_all(self) -> None:
         await self.press_key(0x01, 0x04)
@@ -274,3 +276,12 @@ class HidController:
                     pass
         self._keyboard_fd = None
         self._mouse_fd = None
+
+
+def _key_for_char(ch: str, *, caps_lock_on: bool = False) -> tuple[int, int]:
+    if not caps_lock_on or not ch.isalpha() or len(ch) != 1:
+        return KEY[ch]
+    _, code = KEY[ch.lower()]
+    if ch.isupper():
+        return 0, code
+    return 0x02, code

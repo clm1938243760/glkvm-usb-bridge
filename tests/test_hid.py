@@ -13,7 +13,7 @@ if "aiohttp" not in sys.modules:
     aiohttp.WSMsgType = SimpleNamespace(CLOSED="closed", ERROR="error")
     sys.modules["aiohttp"] = aiohttp
 
-from glkvm_gateway.hid import HidController
+from glkvm_gateway.hid import HidController, _key_for_char
 
 
 def hid_config(**overrides):
@@ -80,6 +80,12 @@ class HidControllerTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(hid.calls, [("caps",), ("caps",), ("input", "P001", 10, 20)])
+
+    def test_caps_lock_key_mapping_does_not_shift_uppercase_letters(self) -> None:
+        self.assertEqual(_key_for_char("P", caps_lock_on=False), (0x02, 0x13))
+        self.assertEqual(_key_for_char("P", caps_lock_on=True), (0, 0x13))
+        self.assertEqual(_key_for_char("p", caps_lock_on=True), (0x02, 0x13))
+        self.assertEqual(_key_for_char("2", caps_lock_on=True), (0, 0x1F))
 
 
 if __name__ == "__main__":

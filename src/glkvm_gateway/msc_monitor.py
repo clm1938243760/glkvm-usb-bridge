@@ -87,6 +87,7 @@ class MscMonitor:
             "critical_section": self._in_critical,
             "read_method": getattr(self.config, "read_method", "fat_image"),
             "detach_before_read": self.config.detach_before_read,
+            "upload_before_reattach": getattr(self.config, "upload_before_reattach", False),
             "output_dir": str(self.output_dir),
             "records_file": str(self.records_file),
             "records_count": self._records_count(),
@@ -259,6 +260,7 @@ class MscMonitor:
                 return None
         self._in_critical = True
         copied: list[Path] = []
+        upload_after_reattach = False
         try:
             self._detach_mass_storage_file()
             self._host_detached = True
@@ -270,11 +272,13 @@ class MscMonitor:
                 )
             )
             copied = self._copy_new_files_from_image()
-            if copied and self.after_copy:
+            upload_before_reattach = bool(getattr(self.config, "upload_before_reattach", False))
+            if copied and self.after_copy and upload_before_reattach:
                 try:
                     self.after_copy()
                 except Exception:
                     LOGGER.exception("msc after_copy callback failed")
+            upload_after_reattach = bool(copied and self.after_copy and not upload_before_reattach)
             return copied
         finally:
             self._attach_mass_storage_file()
@@ -292,6 +296,11 @@ class MscMonitor:
                 except Exception:
                     LOGGER.exception("msc after_host_reattach callback failed")
             self._in_critical = False
+            if upload_after_reattach and self.after_copy:
+                try:
+                    self.after_copy()
+                except Exception:
+                    LOGGER.exception("msc after_copy callback failed")
 
     def _copy_new_files_from_image(self) -> list[Path]:
         read_method = str(getattr(self.config, "read_method", "fat_image"))

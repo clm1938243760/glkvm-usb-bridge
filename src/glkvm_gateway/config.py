@@ -148,6 +148,7 @@ class MscConfig:
     detach_before_read: bool
     manage_backing_file: bool
     read_method: str
+    upload_before_reattach: bool
 
 
 @dataclass(frozen=True)
@@ -340,6 +341,7 @@ def load_config(path: str | Path) -> AppConfig:
             detach_before_read=bool(msc.get("detach_before_read", False)),
             manage_backing_file=bool(msc.get("manage_backing_file", True)),
             read_method=str(msc.get("read_method", "fat_image")),
+            upload_before_reattach=bool(msc.get("upload_before_reattach", False)),
         ),
         report_pdf=ReportPdfConfig(
             enabled=bool(report_pdf.get("enabled", True)),

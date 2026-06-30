@@ -38,6 +38,7 @@ def msc_config(tmp: str):
         detach_before_read=False,
         manage_backing_file=True,
         read_method="fat_image",
+        upload_before_reattach=False,
     )
 
 
@@ -80,7 +81,7 @@ class MscMonitorTests(unittest.TestCase):
 
             self.assertEqual(attr.read_text(encoding="utf-8"), config.image_path)
 
-    def test_detach_before_read_detaches_and_reattaches_lun(self) -> None:
+    def test_detach_before_read_reattaches_lun_before_upload_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             config = msc_config(tmp)
             config.detach_before_read = True
@@ -117,9 +118,46 @@ class MscMonitorTests(unittest.TestCase):
 
             self.assertEqual([path.name for path in copied], ["report.pdf"])
             self.assertEqual(attr.read_text(encoding="utf-8"), config.image_path)
-            self.assertEqual(calls, ["before", "upload", "after"])
+            self.assertEqual(calls, ["before", "after", "upload"])
             self.assertIn("msc.host_detached", [event.type for event in queue.events])
             self.assertIn("msc.host_reattached", [event.type for event in queue.events])
+
+    def test_detach_before_read_can_upload_before_reattach(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = msc_config(tmp)
+            config.detach_before_read = True
+            config.upload_before_reattach = True
+            calls = []
+            monitor = MscMonitor(
+                config,
+                FakeQueue(),
+                "test",
+                before_host_detach=lambda: calls.append("before") or True,
+                after_host_reattach=lambda: calls.append("after"),
+                after_copy=lambda: calls.append("upload"),
+            )
+            monitor._prepare_dirs()
+            attr = (
+                Path(config.gadget_dir)
+                / "functions"
+                / config.function
+                / "lun.0"
+                / "file"
+            )
+            attr.parent.mkdir(parents=True)
+            attr.write_text(config.image_path, encoding="utf-8")
+            monitor._iter_image_pdf_files = lambda: [
+                ImageFile(
+                    rel="report.pdf",
+                    data=b"%PDF-1.4\n",
+                    size=9,
+                    sha256="a" * 64,
+                )
+            ]
+
+            monitor._copy_new_files()
+
+            self.assertEqual(calls, ["before", "upload", "after"])
 
 
 if __name__ == "__main__":

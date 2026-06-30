@@ -126,6 +126,9 @@ msc:
   ignore_names: ["System Volume Information", "$RECYCLE.BIN"]
   detach_before_read: true
   read_method: "fat_image"
+  # false: reattach the USB disk before uploading, so Windows sees the disk again quickly.
+  # true: keep the disk detached until upload finishes.
+  upload_before_reattach: false
   manage_backing_file: true
 
 report_pdf:

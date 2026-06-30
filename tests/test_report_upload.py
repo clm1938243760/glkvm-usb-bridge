@@ -85,6 +85,44 @@ class ReportUploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(result["ok"])
             self.assertEqual(result["error"], "ReportInfo.xml missing")
 
+    def test_scan_once_uploads_nested_pdf_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "reports"
+            nested_pdf = reports / "reports" / "nested.pdf"
+            top_pdf = reports / "top.pdf"
+            report_info = root / "ReportInfo.xml"
+            nested_pdf.parent.mkdir(parents=True)
+            nested_pdf.write_bytes(b"%PDF-1.4 nested\n")
+            top_pdf.write_bytes(b"%PDF-1.4 top\n")
+            report_info.write_text("<ReportInfo />", encoding="utf-8")
+            worker = ReportUploadWorker(
+                config=SimpleNamespace(
+                    enabled=True,
+                    endpoint="http://127.0.0.1/upload",
+                    report_info_path=str(report_info),
+                    state_dir=str(root / "state"),
+                    poll_interval_seconds=1,
+                    timeout_seconds=1,
+                    retry_interval_seconds=1,
+                    max_attempts=1,
+                    init_baseline=False,
+                ),
+                report_pdf_config=SimpleNamespace(output_dir=str(reports)),
+                queue=FakeQueue(),
+                device_id="test",
+            )
+            uploaded = []
+            worker._upload = lambda path: uploaded.append(path.relative_to(reports).as_posix()) or (True, "", "ok")
+
+            result = worker.scan_once_sync()
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["uploaded"], 2)
+            self.assertEqual(uploaded, ["reports/nested.pdf", "top.pdf"])
+            records = (root / "state" / "uploads.jsonl").read_text(encoding="utf-8")
+            self.assertIn('"relative_path":"reports/nested.pdf"', records)
+
 
 if __name__ == "__main__":
     unittest.main()

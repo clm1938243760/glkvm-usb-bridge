@@ -13,6 +13,20 @@ if [ -f "$ROOT/rk_gateway.pid" ]; then
   fi
 fi
 
+PYTHONPATH="$ROOT/src" python3 - <<'PY'
+import importlib
+import sys
+
+missing = []
+for module in ("aiohttp", "yaml", "PIL", "evdev"):
+    try:
+        importlib.import_module(module)
+    except ImportError:
+        missing.append(module)
+if missing:
+    sys.exit("missing python module(s): " + ", ".join(missing))
+PY
+
 PYTHONPATH="$ROOT/src" nohup python3 -m glkvm_gateway --config "$ROOT/config.yaml" \
   >"$ROOT/state/gateway.log" 2>&1 &
 echo "$!" >"$ROOT/rk_gateway.pid"

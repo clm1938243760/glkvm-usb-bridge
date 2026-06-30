@@ -217,7 +217,7 @@ class ReportUploadWorker:
     def _pdf_files(self) -> list[Path]:
         if not self.watch_dir.exists():
             return []
-        return sorted(path for path in self.watch_dir.glob("*.pdf") if path.is_file())
+        return sorted(path for path in self.watch_dir.rglob("*.pdf") if path.is_file())
 
     def _file_info(self, path: Path) -> dict[str, object]:
         stat = path.stat()
@@ -226,10 +226,15 @@ class ReportUploadWorker:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
         sha256 = digest.hexdigest()
-        signature = "%s|%s|%s" % (path.name, stat.st_size, sha256)
+        try:
+            relative_path = path.relative_to(self.watch_dir).as_posix()
+        except ValueError:
+            relative_path = path.name
+        signature = "%s|%s|%s" % (relative_path, stat.st_size, sha256)
         return {
             "path": str(path),
             "name": path.name,
+            "relative_path": relative_path,
             "size": stat.st_size,
             "sha256": sha256,
             "signature": signature,
