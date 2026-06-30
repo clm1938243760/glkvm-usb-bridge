@@ -96,8 +96,6 @@ class HidController:
             if click_type == 0:
                 await self.click(x, y)
             elif click_type == 1:
-                if self.config.ensure_caps_lock and str(event.get("field", "")) == "patient_id":
-                    await self.ensure_caps_lock_on_windows()
                 await self.input_text(str(event.get("value", "")), x, y)
             elif click_type == 7:
                 condition = event.get("condition") or {}
