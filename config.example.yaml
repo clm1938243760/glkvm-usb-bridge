@@ -51,9 +51,13 @@ workflow:
   patient_code_min_length: 8
   selection_timeout_seconds: 60
 
+# Compatibility alias for older field naming. `profiles.active` below is the canonical field.
+active_profile: "esophageal_motility"
+
 profiles:
   enabled: true
-  active: "bodypass"
+  # The active profile is used for status display. All enabled profiles below can match API projects.
+  active: "esophageal_motility"
   items:
     - id: "bodypass"
       display_name: "BodyPass"
@@ -70,6 +74,22 @@ profiles:
         display_state: "profile_wait"
         display_title: "等待数据传输"
         display_detail: "数据传输完成后请按下右键"
+      enabled: true
+    - id: "esophageal_motility"
+      display_name: "食道动力"
+      device_type_aliases: ["食道动力", "食道动力检查", "食道动力采集系统", "esophageal_motility"]
+      template_path: "/userdata/rk_gateway/templates/MarkInfo_EsophagealMotility_Config_100.json"
+      post_save_confirm:
+        enabled: true
+        after_event_index: 10
+        after_event_text: "start_second"
+        click_x: 0
+        click_y: 0
+        click_wait_ms: 0
+        wait_key: "KEY_DOWN"
+        display_state: "profile_wait"
+        display_title: "等待检查完成"
+        display_detail: "检查完成后请按下右键"
       enabled: true
 
 screenshot:

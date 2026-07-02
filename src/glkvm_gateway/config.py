@@ -247,6 +247,9 @@ def load_config(path: str | Path) -> AppConfig:
     hid = _section(raw, "hid")
     workflow = _section(raw, "workflow")
     profiles = _section(raw, "profiles")
+    if raw.get("active_profile") not in (None, "") and "active" not in profiles:
+        profiles = dict(profiles)
+        profiles["active"] = raw.get("active_profile")
     screenshot = _section(raw, "screenshot")
     display = _section(raw, "display")
     scanner = _section(raw, "scanner")

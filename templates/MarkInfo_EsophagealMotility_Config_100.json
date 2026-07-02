@@ -1,0 +1,22 @@
+{
+  "title": "Esophageal motility fixed coordinate template",
+  "windowTitleLocation": "",
+  "eventClassList": [
+    {"index": 0, "clickType": 0, "x": 40, "y": 63, "text": "new_patient", "wait_ms": 700},
+    {"index": 1, "clickType": 1, "x": 703, "y": 354, "text": "xing", "wait_ms": 500},
+    {"index": 2, "clickType": 1, "x": 702, "y": 418, "text": "ming", "wait_ms": 500},
+    {"index": 3, "clickType": 1, "x": 702, "y": 446, "text": "patient_id", "wait_ms": 500},
+    {"index": 4, "clickType": 1, "x": 703, "y": 473, "text": "age", "wait_ms": 500},
+    {"index": 5, "clickType": 0, "x": 702, "y": 506, "text": "sex_dropdown", "wait_ms": 300},
+    {"index": 6, "clickType": 7, "x": 702, "y": 524, "text": "sex:\u7537", "wait_ms": 300},
+    {"index": 7, "clickType": 7, "x": 702, "y": 536, "text": "sex:\u5973", "wait_ms": 700},
+    {"index": 8, "clickType": 0, "x": 616, "y": 555, "text": "confirm_patient", "wait_ms": 700},
+    {"index": 9, "clickType": 0, "x": 1880, "y": 214, "text": "start_first", "wait_ms": 700},
+    {"index": 10, "clickType": 0, "x": 1880, "y": 214, "text": "start_second", "wait_ms": 700},
+    {"index": 11, "clickType": 0, "x": 1880, "y": 289, "text": "end", "wait_ms": 700},
+    {"index": 12, "clickType": 0, "x": 1880, "y": 214, "text": "close_first", "wait_ms": 700},
+    {"index": 13, "clickType": 0, "x": 1880, "y": 214, "text": "close_second", "wait_ms": 700},
+    {"index": 14, "clickType": 0, "x": 786, "y": 555, "text": "save_close", "wait_ms": 700},
+    {"index": 15, "clickType": 0, "x": 789, "y": 550, "text": "new_done", "wait_ms": 700}
+  ]
+}

@@ -41,7 +41,12 @@ DEFAULT_PROFILE_ALIASES = {
         "\u4eba\u4f53\u6210\u5206\u68c0\u67e5",
         "\u4eba\u4f53\u6210\u4efd\u68c0\u67e5",
         "\u4eba\u4f53\u6210\u5206",
-    )
+    ),
+    "esophageal_motility": (
+        "\u98df\u9053\u52a8\u529b",
+        "\u98df\u9053\u52a8\u529b\u68c0\u67e5",
+        "\u98df\u9053\u52a8\u529b\u91c7\u96c6\u7cfb\u7edf",
+    ),
 }
 
 
