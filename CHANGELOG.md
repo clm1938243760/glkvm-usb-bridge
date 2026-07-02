@@ -1,5 +1,31 @@
 # Version History
 
+## v0.85 - 2026-07-02
+
+GLKVM gateway build with multi-profile selection, esophageal motility entry, and a larger field-facing display UI.
+
+### Added
+
+- Esophageal motility profile and fixed-coordinate HID workflow.
+- Hardware button project selection using `KEY_UP` to switch and `KEY_DOWN` to confirm.
+- Profile-specific wait prompts after save/transfer steps.
+- Dedicated project-selection display layout with highlighted rows.
+
+### Changed
+
+- The GLKVM panel now uses a near-fullscreen status layout.
+- Removed the top "医疗智能网关" header and bottom `GLKVM Gateway` label.
+- Moved the device IP to the lower-right corner in small footer text.
+- Enlarged project-choice rows and option text to reduce overlap on the small screen.
+
+### Verified
+
+- Local unit tests: 55 passing.
+- Deployed runtime path: `/userdata/rk_gateway`.
+- Device health check passed on GLKVM `192.168.20.109`.
+- Active profile: `esophageal_motility`.
+- Scanner, hardware buttons, HID, display, MSC, and report-upload workers reported healthy.
+
 ## v0.8 - 2026-06-30
 
 Stable GLKVM gateway build for the BodyPass workflow.
@@ -39,4 +65,3 @@ Stable GLKVM gateway build for the BodyPass workflow.
 - Device health check passed on GLKVM `192.168.20.109`.
 - Active profile: `bodypass`.
 - Scanner, HID, display, MSC, and report-upload workers reported healthy.
-
