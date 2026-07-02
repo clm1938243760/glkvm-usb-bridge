@@ -62,6 +62,17 @@ class ButtonDiscoveryTests(unittest.TestCase):
         self.assertIsNone(_score_device(device, button_config(vendor_id=0x9999), FakeEcodes))
         self.assertIsNotNone(_score_device(device, button_config(vendor_id=0x1234), FakeEcodes))
 
+    def test_dedicated_lckey_scores_above_scanner_keyboard(self) -> None:
+        lckey = FakeDevice("LCTECH LCKEY", "usb-1.4/input0", 0x1189, 0x8890, {FakeEcodes.KEY_UP, FakeEcodes.KEY_DOWN})
+        scanner = FakeDevice("USBKey Chip USBKey Module", "usb-1.3/input0", 0x2F50, 0x0301, {FakeEcodes.KEY_UP, FakeEcodes.KEY_DOWN})
+
+        lckey_score = _score_device(lckey, button_config(), FakeEcodes)
+        scanner_score = _score_device(scanner, button_config(), FakeEcodes)
+
+        self.assertIsNotNone(lckey_score)
+        self.assertIsNotNone(scanner_score)
+        self.assertGreater(lckey_score.score, scanner_score.score)
+
 
 if __name__ == "__main__":
     unittest.main()

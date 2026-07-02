@@ -196,6 +196,10 @@ def _score_device(device: Any, config: ButtonsConfig, ecodes: Any) -> ButtonDevi
         score += 20
     if any(word in haystack for word in ("button", "key", "keyboard", "gpio", "usbkey")):
         score += 30
+    if "lckey" in haystack:
+        score += 80
+    if "usbkey module" in haystack:
+        score -= 25
     if any(word in haystack for word in ("mouse", "touch", "consumer control")):
         score -= 50
     return ButtonDevice(device.path, name, phys, vendor_id, product_id, score)

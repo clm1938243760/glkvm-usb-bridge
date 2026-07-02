@@ -21,9 +21,16 @@ class FakeQueue:
 class FakeHid:
     def __init__(self) -> None:
         self.tasks = []
+        self.clicks = []
 
     async def execute_form(self, task, after_event=None) -> None:
         self.tasks.append(task)
+        for event in task.get("eventClassList", []):
+            if after_event is not None:
+                await after_event(event, task)
+
+    async def click(self, x, y) -> None:
+        self.clicks.append((x, y))
 
 
 class FakePatientApi:
@@ -228,6 +235,99 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(confirm["click_y"], 263)
         self.assertEqual(confirm["wait_key"], "KEY_DOWN")
         self.assertEqual(confirm["display_detail"], "数据传输完成后请按下右键")
+
+    async def test_profile_post_save_confirm_waits_until_key_down(self) -> None:
+        self.template_path.write_text(
+            json.dumps(
+                {
+                    "eventClassList": [
+                        {"index": 6, "clickType": 0, "x": 742, "y": 570, "text": "save", "wait_ms": 1},
+                        {"index": 7, "clickType": 0, "x": 1039, "y": 257, "text": "next", "wait_ms": 1},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = app_config(str(self.template_path))
+        config.profiles.items[0].post_save_confirm = SimpleNamespace(
+            enabled=True,
+            after_event_index=6,
+            after_event_text="save",
+            click_x=1300,
+            click_y=263,
+            click_wait_ms=1,
+            wait_key="KEY_DOWN",
+            display_state="profile_wait",
+            display_title="等待数据传输",
+            display_detail="数据传输完成后请按下右键",
+        )
+        hid = FakeHid()
+        workflow = GatewayWorkflow(
+            config,
+            FakeQueue(),
+            hid,
+            patient_api=FakePatientApi(
+                [{"exam_item": "BodyPass", "patient_id": "P001", "patient_name": "A"}]
+            ),
+        )
+
+        task = workflow.start_scan("P001")
+        await asyncio.sleep(0.05)
+
+        self.assertTrue(workflow.status()["awaiting_profile_wait"])
+        self.assertEqual(workflow.status()["profile_wait_key"], "KEY_DOWN")
+        self.assertEqual(hid.clicks, [(1300, 263)])
+        self.assertTrue(workflow.handle_button("KEY_UP"))
+        await asyncio.sleep(0.02)
+        self.assertTrue(workflow.status()["awaiting_profile_wait"])
+        self.assertFalse(task.done())
+        self.assertTrue(workflow.handle_button("KEY_DOWN"))
+        result = await asyncio.wait_for(task, timeout=1)
+
+        self.assertTrue(result["ok"])
+        self.assertFalse(workflow.status()["awaiting_profile_wait"])
+
+    async def test_new_patient_scan_cancels_profile_wait(self) -> None:
+        self.template_path.write_text(
+            json.dumps(
+                {
+                    "eventClassList": [
+                        {"index": 6, "clickType": 0, "x": 742, "y": 570, "text": "save", "wait_ms": 1},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = app_config(str(self.template_path))
+        config.profiles.items[0].post_save_confirm = SimpleNamespace(
+            enabled=True,
+            after_event_index=6,
+            after_event_text="save",
+            click_x=1300,
+            click_y=263,
+            click_wait_ms=1,
+            wait_key="KEY_DOWN",
+            display_state="profile_wait",
+            display_title="等待数据传输",
+            display_detail="数据传输完成后请按下右键",
+        )
+        api = FakePatientApi(
+            [{"exam_item": "BodyPass", "patient_id": "P001", "patient_name": "A"}]
+        )
+        workflow = GatewayWorkflow(config, FakeQueue(), FakeHid(), patient_api=api)
+
+        first = workflow.start_scan("P001")
+        await asyncio.sleep(0.05)
+        self.assertTrue(workflow.status()["awaiting_profile_wait"])
+        second = workflow.start_scan("P002")
+        await asyncio.sleep(0.05)
+
+        self.assertTrue(first.cancelled() or first.done())
+        self.assertIsNotNone(second)
+        self.assertEqual(api.scans[-1], "P002")
+        if second:
+            second.cancel()
+            await asyncio.gather(second, return_exceptions=True)
 
 
 if __name__ == "__main__":
