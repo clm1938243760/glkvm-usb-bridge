@@ -8,6 +8,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .buttons import ButtonDevice, ButtonReader
 from .config import AppConfig, load_config
 from .display import FramebufferDisplay
 from .events import GatewayEvent
@@ -49,8 +50,10 @@ class LocalApi:
             after_copy=self._after_msc_copy,
         )
         self.scanner = ScannerReader(config.scanner)
+        self.buttons = ButtonReader(config.buttons)
         self.loop: asyncio.AbstractEventLoop | None = None
         self.scanner_task: asyncio.Task | None = None
+        self.button_task: asyncio.Task | None = None
         self.msc_monitor_task: asyncio.Task | None = None
         self.report_upload_task: asyncio.Task | None = None
         self.workflow_tasks: set[asyncio.Task] = set()
@@ -62,6 +65,7 @@ class LocalApi:
                 web.get("/status", self.status),
                 web.get("/events", self.events),
                 web.get("/scanner/devices", self.scanner_devices),
+                web.get("/buttons/devices", self.button_devices),
                 web.get("/template", self.template_get),
                 web.post("/template", self.template_set),
                 web.post("/template/validate", self.template_validate),
@@ -102,6 +106,7 @@ class LocalApi:
         )
         self._schedule_display_waiting(self.config.display.startup_seconds)
         self.scanner_task = asyncio.create_task(self.scanner.run(self._scanner_code))
+        self.button_task = asyncio.create_task(self.buttons.run(self._button_key))
         self.msc_monitor_task = asyncio.create_task(self.msc_monitor.run())
         self.report_upload_task = asyncio.create_task(self.report_upload.run())
 
@@ -109,9 +114,13 @@ class LocalApi:
         self.report_upload.stop()
         self.msc_monitor.stop()
         self.scanner.stop()
+        self.buttons.stop()
         if self.scanner_task:
             self.scanner_task.cancel()
             await asyncio.gather(self.scanner_task, return_exceptions=True)
+        if self.button_task:
+            self.button_task.cancel()
+            await asyncio.gather(self.button_task, return_exceptions=True)
         if self.report_upload_task:
             self.report_upload_task.cancel()
             await asyncio.gather(self.report_upload_task, return_exceptions=True)
@@ -147,6 +156,7 @@ class LocalApi:
                 },
                 "workflow": self.workflow.status(),
                 "scanner": self.scanner.status(),
+                "buttons": self.buttons.status(),
                 "display": self.display.status(),
                 "msc": self.msc_monitor.status(),
                 "report_upload": self.report_upload.status(),
@@ -168,6 +178,7 @@ class LocalApi:
             "workflow": self.workflow.status(),
             "queued_events": self.queue.count(),
                 "scanner": self.scanner.status(),
+                "buttons": self.buttons.status(),
                 "display": self.display.status(),
                 "msc": self.msc_monitor.status(),
                 "report_upload": self.report_upload.status(),
@@ -178,6 +189,13 @@ class LocalApi:
     async def scanner_devices(self, request: web.Request) -> web.Response:
         try:
             devices = await asyncio.to_thread(self.scanner.list_candidates)
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+        return web.json_response({"ok": True, "devices": devices})
+
+    async def button_devices(self, request: web.Request) -> web.Response:
+        try:
+            devices = await asyncio.to_thread(self.buttons.list_candidates)
         except Exception as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
         return web.json_response({"ok": True, "devices": devices})
@@ -310,6 +328,11 @@ class LocalApi:
             return
         self.workflow_tasks.add(task)
         task.add_done_callback(self._workflow_done)
+
+    async def _button_key(self, key: str, device: ButtonDevice) -> None:
+        logging.getLogger(__name__).info("button input key=%s source=%s", key, device.path)
+        self.queue.put(GatewayEvent("button.press", {"key": key, "source": device.to_dict()}, self.config.device.id))
+        self.workflow.handle_button(key)
 
     def _before_msc_host_detach(self) -> bool:
         if self.workflow.is_hid_input_active():

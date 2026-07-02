@@ -81,6 +81,25 @@ class HidControllerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(hid.calls, [("caps",), ("caps",), ("input", "P001", 10, 20)])
 
+    async def test_execute_form_calls_after_event_after_each_action(self) -> None:
+        hid = FakeHidController(hid_config(action_delay_ms=0))
+        seen = []
+
+        async def after_event(event, task):
+            seen.append((event["index"], task["title"]))
+
+        await hid.execute_form(
+            {
+                "title": "bodypass",
+                "eventClassList": [
+                    {"index": 6, "clickType": 0, "x": 10, "y": 20, "wait_ms": 0},
+                ],
+            },
+            after_event=after_event,
+        )
+
+        self.assertEqual(seen, [(6, "bodypass")])
+
     def test_caps_lock_key_mapping_does_not_shift_uppercase_letters(self) -> None:
         self.assertEqual(_key_for_char("P", caps_lock_on=False), (0x02, 0x13))
         self.assertEqual(_key_for_char("P", caps_lock_on=True), (0, 0x13))

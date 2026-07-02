@@ -31,6 +31,16 @@ profiles:
       display_name: BodyPass
       device_type_aliases: [BodyPass, 人体成分检查]
       template_path: /tmp/bodypass.json
+      post_save_confirm:
+        enabled: true
+        click_x: 1300
+        click_y: 263
+        wait_key: KEY_DOWN
+        display_detail: 数据传输完成后请按下右键
+buttons:
+  enabled: true
+  next_key: KEY_UP
+  confirm_key: KEY_DOWN
 msc:
   detach_before_read: true
   read_method: fat_image
@@ -52,9 +62,17 @@ msc:
                             "display_name": "BodyPass",
                             "device_type_aliases": ["BodyPass", "人体成分检查"],
                             "template_path": "/tmp/bodypass.json",
+                            "post_save_confirm": {
+                                "enabled": True,
+                                "click_x": 1300,
+                                "click_y": 263,
+                                "wait_key": "KEY_DOWN",
+                                "display_detail": "数据传输完成后请按下右键",
+                            },
                         }
                     ],
                 },
+                "buttons": {"enabled": True, "next_key": "KEY_UP", "confirm_key": "KEY_DOWN"},
                 "msc": {"detach_before_read": True, "read_method": "fat_image"},
             }
             sys.modules["yaml"] = yaml
@@ -71,6 +89,12 @@ msc:
             self.assertEqual(config.profiles.active, "bodypass")
             self.assertEqual(config.profiles.items[0].display_name, "BodyPass")
             self.assertIn("人体成分检查", config.profiles.items[0].device_type_aliases)
+            self.assertTrue(config.profiles.items[0].post_save_confirm.enabled)
+            self.assertEqual(config.profiles.items[0].post_save_confirm.click_x, 1300)
+            self.assertEqual(config.profiles.items[0].post_save_confirm.wait_key, "KEY_DOWN")
+            self.assertTrue(config.buttons.enabled)
+            self.assertEqual(config.buttons.next_key, "KEY_UP")
+            self.assertEqual(config.buttons.confirm_key, "KEY_DOWN")
             self.assertTrue(config.msc.detach_before_read)
             self.assertEqual(config.msc.read_method, "fat_image")
 

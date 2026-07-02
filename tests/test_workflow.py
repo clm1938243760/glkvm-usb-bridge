@@ -22,7 +22,7 @@ class FakeHid:
     def __init__(self) -> None:
         self.tasks = []
 
-    async def execute_form(self, task) -> None:
+    async def execute_form(self, task, after_event=None) -> None:
         self.tasks.append(task)
 
 
@@ -42,7 +42,7 @@ def app_config(template_path: str, aliases=None):
     return SimpleNamespace(
         device=SimpleNamespace(id="glkvm-test", type="BodyPass"),
         hid=SimpleNamespace(template_path=template_path),
-        workflow=SimpleNamespace(patient_code_min_length=1, selection_timeout_seconds=1),
+        workflow=SimpleNamespace(patient_code_min_length=3, selection_timeout_seconds=1),
         profiles=SimpleNamespace(
             enabled=True,
             active="bodypass",
@@ -53,6 +53,7 @@ def app_config(template_path: str, aliases=None):
                     device_type_aliases=aliases,
                     template_path=template_path,
                     enabled=True,
+                    post_save_confirm=SimpleNamespace(enabled=False),
                 )
             ],
         ),
@@ -143,7 +144,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["task"]["exam_item"], "人体成分检查")
         json.dumps(result, ensure_ascii=False)
 
-    async def test_multiple_matching_projects_waits_for_scanner_selection(self) -> None:
+    async def test_multiple_matching_projects_uses_buttons_for_selection(self) -> None:
         queue = FakeQueue()
         hid = FakeHid()
         workflow = GatewayWorkflow(
@@ -162,11 +163,71 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
         self.assertTrue(workflow.status()["awaiting_selection"])
         self.assertIsNone(workflow.start_scan("2"))
+        await asyncio.sleep(0.01)
+        self.assertTrue(workflow.status()["awaiting_selection"])
+        self.assertTrue(workflow.handle_button("KEY_UP"))
+        self.assertEqual(workflow.status()["selection_selected"], 2)
+        self.assertTrue(workflow.handle_button("KEY_DOWN"))
         result = await task
 
         self.assertTrue(result["ok"])
         self.assertEqual(result["selected_project"]["number"], 2)
         self.assertEqual(len(hid.tasks), 1)
+
+    async def test_new_patient_scan_cancels_project_selection(self) -> None:
+        queue = FakeQueue()
+        hid = FakeHid()
+        api = FakePatientApi(
+            [
+                {"exam_item": "BodyPass", "patient_id": "P001", "patient_name": "A", "report_no": "1"},
+                {"exam_item": "BodyPass", "patient_id": "P001", "patient_name": "A", "report_no": "2"},
+            ]
+        )
+        workflow = GatewayWorkflow(app_config(str(self.template_path)), queue, hid, patient_api=api)
+
+        first = workflow.start_scan("P001")
+        await asyncio.sleep(0.05)
+        self.assertTrue(workflow.status()["awaiting_selection"])
+        second = workflow.start_scan("P002")
+        await asyncio.sleep(0.05)
+
+        self.assertTrue(first.cancelled() or first.done())
+        self.assertIsNotNone(second)
+        self.assertEqual(api.scans[-1], "P002")
+        if second:
+            second.cancel()
+            await asyncio.gather(second, return_exceptions=True)
+
+    async def test_profile_post_save_confirm_is_added_to_task(self) -> None:
+        config = app_config(str(self.template_path))
+        config.profiles.items[0].post_save_confirm = SimpleNamespace(
+            enabled=True,
+            after_event_index=6,
+            after_event_text="save",
+            click_x=1300,
+            click_y=263,
+            click_wait_ms=700,
+            wait_key="KEY_DOWN",
+            display_state="profile_wait",
+            display_title="等待数据传输",
+            display_detail="数据传输完成后请按下右键",
+        )
+        workflow = GatewayWorkflow(
+            config,
+            FakeQueue(),
+            FakeHid(),
+            patient_api=FakePatientApi(
+                [{"exam_item": "BodyPass", "patient_id": "P001", "patient_name": "A"}]
+            ),
+        )
+
+        result = await workflow.preview_scan("P001")
+
+        confirm = result["task"]["profile"]["post_save_confirm"]
+        self.assertEqual(confirm["click_x"], 1300)
+        self.assertEqual(confirm["click_y"], 263)
+        self.assertEqual(confirm["wait_key"], "KEY_DOWN")
+        self.assertEqual(confirm["display_detail"], "数据传输完成后请按下右键")
 
 
 if __name__ == "__main__":

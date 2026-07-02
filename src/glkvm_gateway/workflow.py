@@ -24,7 +24,7 @@ STATUS_NOT_FOUND_DETAIL = "请核对条码后重试"
 STATUS_PROJECT_MISMATCH_TITLE = "未找到匹配项目"
 STATUS_PROJECT_MISMATCH_DETAIL = "申请单项目与当前配置不匹配"
 STATUS_SELECT_TITLE = "选择检查项目"
-STATUS_SELECT_HINT = "扫码 1/2/3 选择"
+STATUS_SELECT_HINT = "上键切换 / 右键确定"
 STATUS_PROCESSING_TITLE = "正在自动录入"
 STATUS_COMPLETE_TITLE = "录入完成"
 STATUS_COMPLETE_DETAIL = "患者信息已处理"
@@ -32,6 +32,8 @@ STATUS_FAILED_TITLE = "录入失败"
 STATUS_FAILED_DETAIL = "请检查设备连接"
 STATUS_WAITING_TITLE = "等待患者报到"
 STATUS_WAITING_DETAIL = "请扫描患者条码"
+STATUS_PROFILE_WAIT_TITLE = "等待数据传输"
+STATUS_PROFILE_WAIT_DETAIL = "数据传输完成后请按下右键"
 
 EXAM_ITEM_KEYS = ("exam_item", "exam_item_name", "examItemName", "examItem")
 DEFAULT_PROFILE_ALIASES = {
@@ -82,10 +84,14 @@ class GatewayWorkflow:
         self.status_callback = status_callback
         self._active_task: asyncio.Task | None = None
         self._hid_input_active = False
+        self._hid_input_owner: asyncio.Task | None = None
         self._selection_event: asyncio.Event | None = None
         self._selection_choices: list[ProjectChoice] = []
         self._selection_scan = ""
         self._selected_index: int | None = None
+        self._profile_wait_event: asyncio.Event | None = None
+        self._profile_wait_key = ""
+        self._profile_wait_detail: dict[str, Any] = {}
         self._state: dict[str, Any] = {
             "key": "waiting",
             "title": STATUS_WAITING_TITLE,
@@ -98,7 +104,7 @@ class GatewayWorkflow:
         scan = _normalize_scan(code)
         if self._consume_selection_scan(scan):
             return None
-        if self._hid_input_active:
+        if self._hid_input_active and not self._awaiting_profile_wait():
             LOGGER.info("ignore scan during hid input code=%s", scan)
             self.queue.put(GatewayEvent("barcode.ignored", {"code": scan, "reason": "hid_input_active"}, self.config.device.id))
             return None
@@ -113,6 +119,10 @@ class GatewayWorkflow:
             "awaiting_selection": self._awaiting_selection(),
             "selection_scan": self._selection_scan or None,
             "selection_count": len(self._selection_choices),
+            "selection_selected": self._selected_index + 1 if self._awaiting_selection() and self._selected_index is not None else None,
+            "awaiting_profile_wait": self._awaiting_profile_wait(),
+            "profile_wait_key": self._profile_wait_key or None,
+            "profile_wait": dict(self._profile_wait_detail),
             "state": dict(self._state),
             "active_profile": self.active_profile_id(),
         }
@@ -158,11 +168,15 @@ class GatewayWorkflow:
             self.queue.put(GatewayEvent("patient.project_selected", {"code": scan, "choice": choice.to_public()}, self.config.device.id))
             self.queue.put(GatewayEvent("hid.form_task", {"code": scan, "task": task}, self.config.device.id))
 
+            owner = asyncio.current_task()
+            self._hid_input_owner = owner
             self._hid_input_active = True
             try:
-                await self.hid.execute_form(task)
+                await self.hid.execute_form(task, after_event=self._after_hid_event)
             finally:
-                self._hid_input_active = False
+                if self._hid_input_owner is owner:
+                    self._hid_input_owner = None
+                    self._hid_input_active = False
 
             self.queue.put(GatewayEvent("hid.form_done", {"code": scan, "patient": patient}, self.config.device.id))
             await self._status("complete", STATUS_COMPLETE_TITLE, STATUS_COMPLETE_DETAIL)
@@ -180,6 +194,56 @@ class GatewayWorkflow:
 
     def is_hid_input_active(self) -> bool:
         return self._hid_input_active
+
+    def handle_button(self, key: str) -> bool:
+        normalized = str(key or "").strip().upper()
+        if not normalized:
+            return False
+        if self._consume_profile_wait_button(normalized):
+            return True
+        if self._awaiting_selection():
+            next_key = str(getattr(getattr(self.config, "buttons", None), "next_key", "KEY_UP")).upper()
+            confirm_key = str(getattr(getattr(self.config, "buttons", None), "confirm_key", "KEY_DOWN")).upper()
+            if normalized == next_key:
+                self._selected_index = ((self._selected_index or 0) + 1) % max(len(self._selection_choices), 1)
+                self.queue.put(
+                    GatewayEvent(
+                        "patient.project_selection_moved",
+                        {
+                            "code": self._selection_scan,
+                            "selected": (self._selected_index or 0) + 1,
+                            "choices": len(self._selection_choices),
+                        },
+                        self.config.device.id,
+                    )
+                )
+                self._schedule_status("select_item", STATUS_SELECT_TITLE, _selection_detail(self._selection_scan, self._selection_choices, self._selected_index or 0))
+                return True
+            if normalized == confirm_key:
+                self.queue.put(
+                    GatewayEvent(
+                        "patient.project_selection_confirmed",
+                        {
+                            "code": self._selection_scan,
+                            "selected": (self._selected_index or 0) + 1,
+                            "choices": len(self._selection_choices),
+                        },
+                        self.config.device.id,
+                    )
+                )
+                if self._selection_event:
+                    self._selection_event.set()
+                return True
+            self.queue.put(
+                GatewayEvent(
+                    "button.ignored",
+                    {"key": normalized, "reason": "awaiting_project_selection"},
+                    self.config.device.id,
+                )
+            )
+            return True
+        self.queue.put(GatewayEvent("button.ignored", {"key": normalized, "reason": "no_waiting_action"}, self.config.device.id))
+        return False
 
     async def _prepare_scan(self, code: str, *, update_status: bool, emit_events: bool) -> dict[str, Any]:
         scan = _normalize_scan(code)
@@ -269,15 +333,71 @@ class GatewayWorkflow:
             "display_name": str(getattr(choice.profile, "display_name", "")),
             "template_path": template_path,
         }
+        post_save_confirm = _post_save_confirm_to_task(getattr(choice.profile, "post_save_confirm", None))
+        if post_save_confirm:
+            task["profile"]["post_save_confirm"] = post_save_confirm
         task["exam_item"] = choice.exam_item
         return task
+
+    async def _after_hid_event(self, event: dict[str, Any], task: dict[str, Any]) -> None:
+        confirm = ((task.get("profile") or {}).get("post_save_confirm") or {})
+        if not confirm or not _event_matches_post_save_confirm(event, confirm):
+            return
+
+        click_x = int(confirm.get("click_x", 0))
+        click_y = int(confirm.get("click_y", 0))
+        if click_x or click_y:
+            await self.hid.click(click_x, click_y)
+            await asyncio.sleep(max(0, int(confirm.get("click_wait_ms", 0))) / 1000)
+        await self._wait_for_profile_confirm(confirm)
+
+    async def _wait_for_profile_confirm(self, confirm: dict[str, Any]) -> None:
+        event = asyncio.Event()
+        self._profile_wait_event = event
+        self._profile_wait_key = str(confirm.get("wait_key", "KEY_DOWN") or "KEY_DOWN").upper()
+        self._profile_wait_detail = dict(confirm)
+        owner = asyncio.current_task()
+        if self._hid_input_owner is owner:
+            self._hid_input_active = False
+        title = str(confirm.get("display_title", "") or STATUS_PROFILE_WAIT_TITLE)
+        detail = str(confirm.get("display_detail", "") or STATUS_PROFILE_WAIT_DETAIL)
+        state = str(confirm.get("display_state", "") or "profile_wait")
+        self.queue.put(GatewayEvent("profile.wait_started", {"key": self._profile_wait_key, "detail": detail}, self.config.device.id))
+        try:
+            await self._status(state, title, detail)
+            await event.wait()
+            self.queue.put(GatewayEvent("profile.wait_done", {"key": self._profile_wait_key}, self.config.device.id))
+        finally:
+            if self._profile_wait_event is event:
+                self._profile_wait_event = None
+                self._profile_wait_key = ""
+                self._profile_wait_detail = {}
+            if self._hid_input_owner is owner:
+                self._hid_input_active = True
+
+    def _consume_profile_wait_button(self, key: str) -> bool:
+        if not self._awaiting_profile_wait():
+            return False
+        if key != self._profile_wait_key:
+            self.queue.put(
+                GatewayEvent(
+                    "button.ignored",
+                    {"key": key, "reason": "awaiting_profile_wait", "expected": self._profile_wait_key},
+                    self.config.device.id,
+                )
+            )
+            return True
+        self.queue.put(GatewayEvent("button.profile_wait_confirmed", {"key": key}, self.config.device.id))
+        if self._profile_wait_event:
+            self._profile_wait_event.set()
+        return True
 
     async def _wait_for_project_selection(self, scan: str, choices: list[ProjectChoice]) -> int | None:
         self._selection_event = asyncio.Event()
         self._selection_choices = choices
         self._selection_scan = scan
-        self._selected_index = None
-        detail = _selection_detail(scan, choices)
+        self._selected_index = 0
+        detail = _selection_detail(scan, choices, self._selected_index)
         await self._status("select_item", STATUS_SELECT_TITLE, detail)
         timeout = self._selection_timeout_seconds()
         try:
@@ -288,47 +408,36 @@ class GatewayWorkflow:
         except asyncio.TimeoutError:
             return None
         finally:
+            selected_index = self._selected_index
             event = self._selection_event
             self._selection_event = None
             self._selection_choices = []
             self._selection_scan = ""
+            self._selected_index = None
             if event and not event.is_set():
                 event.set()
-        return self._selected_index
+        return selected_index
 
     def _consume_selection_scan(self, scan: str) -> bool:
         if not self._awaiting_selection():
             return False
-        if scan.isdigit():
-            number = int(scan)
-            if 1 <= number <= len(self._selection_choices):
-                self._selected_index = number - 1
-                self.queue.put(
-                    GatewayEvent(
-                        "patient.project_selection_scan",
-                        {"code": self._selection_scan, "selection": number},
-                        self.config.device.id,
-                    )
-                )
-                if self._selection_event:
-                    self._selection_event.set()
-                return True
+        if len(scan) < self._patient_code_min_length():
             self.queue.put(
                 GatewayEvent(
-                    "patient.project_selection_invalid",
-                    {"code": self._selection_scan, "selection": scan, "choices": len(self._selection_choices)},
+                    "barcode.ignored",
+                    {"code": scan, "reason": "awaiting_project_button_selection"},
                     self.config.device.id,
                 )
             )
-            self._schedule_status("select_item", "选择无效", _selection_detail(self._selection_scan, self._selection_choices))
-            return True
-        if len(scan) < self._patient_code_min_length():
-            self._schedule_status("select_item", STATUS_SELECT_TITLE, _selection_detail(self._selection_scan, self._selection_choices))
+            self._schedule_status("select_item", STATUS_SELECT_TITLE, _selection_detail(self._selection_scan, self._selection_choices, self._selected_index or 0))
             return True
         return False
 
     def _awaiting_selection(self) -> bool:
         return self._selection_event is not None and not self._selection_event.is_set()
+
+    def _awaiting_profile_wait(self) -> bool:
+        return self._profile_wait_event is not None and not self._profile_wait_event.is_set()
 
     def _matching_choices(self, records: list[dict[str, Any]]) -> list[ProjectChoice]:
         choices: list[ProjectChoice] = []
@@ -476,17 +585,46 @@ def _profile_matches_exam_item(profile: Any, exam_item: str) -> bool:
     return False
 
 
+def _post_save_confirm_to_task(config: Any) -> dict[str, Any]:
+    if not config or not bool(getattr(config, "enabled", False)):
+        return {}
+    return {
+        "after_event_index": int(getattr(config, "after_event_index", 6)),
+        "after_event_text": str(getattr(config, "after_event_text", "save")),
+        "click_x": int(getattr(config, "click_x", 1300)),
+        "click_y": int(getattr(config, "click_y", 263)),
+        "click_wait_ms": int(getattr(config, "click_wait_ms", 700)),
+        "wait_key": str(getattr(config, "wait_key", "KEY_DOWN")).upper(),
+        "display_state": str(getattr(config, "display_state", "profile_wait")),
+        "display_title": str(getattr(config, "display_title", STATUS_PROFILE_WAIT_TITLE)),
+        "display_detail": str(getattr(config, "display_detail", STATUS_PROFILE_WAIT_DETAIL)),
+    }
+
+
+def _event_matches_post_save_confirm(event: dict[str, Any], confirm: dict[str, Any]) -> bool:
+    after_index = int(confirm.get("after_event_index", -1))
+    after_text = str(confirm.get("after_event_text", "") or "").strip()
+    has_index = after_index >= 0
+    has_text = bool(after_text)
+    if has_index and int(event.get("index", -2)) != after_index:
+        return False
+    if has_text and str(event.get("text", "")).strip() != after_text:
+        return False
+    return has_index or has_text
+
+
 def _normalize_exam_item(value: str) -> str:
     return "".join(str(value or "").split()).casefold()
 
 
-def _selection_detail(scan: str, choices: list[ProjectChoice]) -> str:
+def _selection_detail(scan: str, choices: list[ProjectChoice], selected_index: int = 0) -> str:
     patient = _record_item(choices[0].record) if choices else {}
     header = " ".join(part for part in (patient.get("patient_name", ""), patient.get("patient_id", "")) if part)
     lines = [header or scan]
     for choice in choices[:6]:
         item = choice.exam_item or str(getattr(choice.profile, "display_name", ""))
-        lines.append(f"{choice.index + 1}. {item}")
+        marker = ">" if choice.index == selected_index else " "
+        lines.append(f"{marker} {choice.index + 1}. {item}")
     lines.append(STATUS_SELECT_HINT)
     return "\n".join(lines)
 

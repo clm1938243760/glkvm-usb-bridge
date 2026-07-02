@@ -59,6 +59,17 @@ profiles:
       display_name: "BodyPass"
       device_type_aliases: ["BodyPass", "\u4eba\u4f53\u6210\u5206\u68c0\u67e5"]
       template_path: "/userdata/rk_gateway/templates/MarkInfo_Config_100.json"
+      post_save_confirm:
+        enabled: true
+        after_event_index: 6
+        after_event_text: "save"
+        click_x: 1300
+        click_y: 263
+        click_wait_ms: 700
+        wait_key: "KEY_DOWN"
+        display_state: "profile_wait"
+        display_title: "等待数据传输"
+        display_detail: "数据传输完成后请按下右键"
       enabled: true
 
 screenshot:
@@ -96,14 +107,28 @@ scanner:
   name_contains: ""
   vendor_id: ""
   product_id: ""
-  # Use 1 so project selection scans like "1" and "2" can reach the workflow.
-  # Patient barcode length is still enforced by workflow.patient_code_min_length.
+  # Patient barcode length is enforced by workflow.patient_code_min_length.
   min_length: 1
   terminator_keys: ["KEY_ENTER", "KEY_KPENTER"]
   reconnect_seconds: 2.0
   # A real scanner sends characters quickly; this rejects accidental human typing.
   max_inter_key_ms: 300
   # Enable only when the scanner must not type into GLKVM or the controlled host.
+  exclusive_grab: false
+
+buttons:
+  enabled: true
+  # Leave empty to auto-detect an input device exposing KEY_UP and KEY_DOWN.
+  event_device: ""
+  name_contains: ""
+  vendor_id: ""
+  product_id: ""
+  # KEY_UP switches to the next project; KEY_DOWN confirms the selected project.
+  # BodyPass also uses KEY_DOWN to continue after the data-transfer wait screen.
+  next_key: "KEY_UP"
+  confirm_key: "KEY_DOWN"
+  reconnect_seconds: 2.0
+  debounce_ms: 150
   exclusive_grab: false
 
 msc:

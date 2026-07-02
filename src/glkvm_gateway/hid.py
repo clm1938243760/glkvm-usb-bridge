@@ -6,6 +6,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,11 @@ class HidController:
         self._caps_lock_assumed_on = False
         self._keyboard_led_state: int | None = None
 
-    async def execute_form(self, task: dict[str, Any]) -> None:
+    async def execute_form(
+        self,
+        task: dict[str, Any],
+        after_event: Callable[[dict[str, Any], dict[str, Any]], Awaitable[None]] | None = None,
+    ) -> None:
         if not self.config.enabled:
             LOGGER.info("hid disabled")
             return
@@ -108,6 +113,8 @@ class HidController:
                 LOGGER.warning("unknown clickType=%s event=%s", click_type, event)
             wait_ms = int(event.get("wait_ms", self.config.action_delay_ms))
             await asyncio.sleep(max(0, wait_ms) / 1000)
+            if after_event is not None:
+                await after_event(event, task)
 
     async def input_text(self, text: str, x: int, y: int) -> None:
         await self._wait_if_paused()

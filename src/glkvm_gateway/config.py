@@ -70,12 +70,27 @@ class WorkflowConfig:
 
 
 @dataclass(frozen=True)
+class ProfilePostSaveConfirmConfig:
+    enabled: bool
+    after_event_index: int
+    after_event_text: str
+    click_x: int
+    click_y: int
+    click_wait_ms: int
+    wait_key: str
+    display_state: str
+    display_title: str
+    display_detail: str
+
+
+@dataclass(frozen=True)
 class ProfileConfig:
     id: str
     display_name: str
     device_type_aliases: list[str]
     template_path: str
     enabled: bool
+    post_save_confirm: ProfilePostSaveConfirmConfig
 
 
 @dataclass(frozen=True)
@@ -124,6 +139,20 @@ class ScannerConfig:
     product_id: int | None
     reconnect_seconds: float
     max_inter_key_ms: int
+    exclusive_grab: bool
+
+
+@dataclass(frozen=True)
+class ButtonsConfig:
+    enabled: bool
+    event_device: str
+    name_contains: str
+    vendor_id: int | None
+    product_id: int | None
+    next_key: str
+    confirm_key: str
+    reconnect_seconds: float
+    debounce_ms: int
     exclusive_grab: bool
 
 
@@ -188,6 +217,7 @@ class AppConfig:
     screenshot: ScreenshotConfig
     display: DisplayConfig
     scanner: ScannerConfig
+    buttons: ButtonsConfig
     msc: MscConfig
     report_pdf: ReportPdfConfig
     report_upload: ReportUploadConfig
@@ -220,6 +250,7 @@ def load_config(path: str | Path) -> AppConfig:
     screenshot = _section(raw, "screenshot")
     display = _section(raw, "display")
     scanner = _section(raw, "scanner")
+    buttons = _section(raw, "buttons")
     msc = _section(raw, "msc")
     report_pdf = _section(raw, "report_pdf")
     report_upload = _section(raw, "report_upload")
@@ -321,6 +352,18 @@ def load_config(path: str | Path) -> AppConfig:
             max_inter_key_ms=int(scanner.get("max_inter_key_ms", 300)),
             exclusive_grab=bool(scanner.get("exclusive_grab", False)),
         ),
+        buttons=ButtonsConfig(
+            enabled=bool(buttons.get("enabled", True)),
+            event_device=str(buttons.get("event_device", "")),
+            name_contains=str(buttons.get("name_contains", "")),
+            vendor_id=_optional_usb_id(buttons.get("vendor_id")),
+            product_id=_optional_usb_id(buttons.get("product_id")),
+            next_key=str(buttons.get("next_key", "KEY_UP")).upper(),
+            confirm_key=str(buttons.get("confirm_key", "KEY_DOWN")).upper(),
+            reconnect_seconds=float(buttons.get("reconnect_seconds", 2.0)),
+            debounce_ms=int(buttons.get("debounce_ms", 150)),
+            exclusive_grab=bool(buttons.get("exclusive_grab", False)),
+        ),
         msc=MscConfig(
             enabled=bool(msc.get("enabled", True)),
             gadget_dir=str(msc.get("gadget_dir", "/sys/kernel/config/usb_gadget/rockchip")),
@@ -408,6 +451,7 @@ def _load_profiles_config(raw: dict[str, Any], device_type: str, template_path: 
                     device_type_aliases=normalized_aliases,
                     template_path=str(raw_item.get("template_path", template_path)),
                     enabled=bool(raw_item.get("enabled", True)),
+                    post_save_confirm=_load_post_save_confirm(raw_item.get("post_save_confirm", {})),
                 )
             )
     if not items:
@@ -418,6 +462,24 @@ def _load_profiles_config(raw: dict[str, Any], device_type: str, template_path: 
                 device_type_aliases=[value for value in (device_type, active, "BodyPass") if value],
                 template_path=template_path,
                 enabled=True,
+                post_save_confirm=_load_post_save_confirm({}),
             )
         )
     return ProfilesConfig(enabled=enabled, active=active, items=items)
+
+
+def _load_post_save_confirm(raw: Any) -> ProfilePostSaveConfirmConfig:
+    if not isinstance(raw, dict):
+        raw = {}
+    return ProfilePostSaveConfirmConfig(
+        enabled=bool(raw.get("enabled", False)),
+        after_event_index=int(raw.get("after_event_index", 6)),
+        after_event_text=str(raw.get("after_event_text", "save")),
+        click_x=int(raw.get("click_x", 1300)),
+        click_y=int(raw.get("click_y", 263)),
+        click_wait_ms=int(raw.get("click_wait_ms", 700)),
+        wait_key=str(raw.get("wait_key", "KEY_DOWN")),
+        display_state=str(raw.get("display_state", "profile_wait")),
+        display_title=str(raw.get("display_title", "等待数据传输")),
+        display_detail=str(raw.get("display_detail", "数据传输完成后请按下右键")),
+    )
