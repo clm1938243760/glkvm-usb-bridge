@@ -1,5 +1,15 @@
 # Version History
 
+## v0.86 - 2026-07-21
+
+Repository normalization and first formal GitHub Release.
+
+### Changed
+
+- Aligned Git Tag, `VERSION`, `pyproject.toml`, and changelog version metadata.
+- Added a reproducible deployment archive for release installation.
+- No runtime behavior changed from `v0.85`.
+
 ## v0.85 - 2026-07-02
 
 GLKVM gateway build with multi-profile selection, esophageal motility entry, and a larger field-facing display UI.
